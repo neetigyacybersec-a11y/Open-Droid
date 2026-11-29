@@ -103,13 +103,8 @@ export function classifyCommit(
   else if (/^(?:refactor|chore|docs|test|build|ci|style|perf)(?:\([^)]*\))?!?:/.test(lower))
     kind = "refactor";
 
-  const evidence: CommitEvidence = body
-    ? "body"
-    : linkedRefs.length > 0
-      ? "refs"
-      : commit.files.length > 0
-        ? "diff"
-        : "subject-only";
+  // A filename list is not a patch: it cannot prove a user-visible claim.
+  const evidence: CommitEvidence = body ? "body" : linkedRefs.length > 0 ? "refs" : "subject-only";
   const needsEvidence = kind === "fix" || kind === "feature";
   const claimable = !(needsEvidence && evidence === "subject-only");
   return {
@@ -120,7 +115,7 @@ export function classifyCommit(
       ? {}
       : {
           reason:
-            "Subject alone cannot prove a user-visible fix or feature; needs body, linked ref or diff",
+            "Subject alone cannot prove a user-visible fix or feature; needs body or linked ref",
         }),
   };
 }

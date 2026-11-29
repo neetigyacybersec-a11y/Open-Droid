@@ -110,6 +110,32 @@ test("subject-only fix is flagged for review, never stated as fixed", () => {
   assert.match(text, /Needs maintainer review/);
 });
 
+test("changed-file metadata is not diff evidence for release-note claims (174)", () => {
+  const docOnly = commit({
+    sha: sha("d"),
+    subject: "fix: prevent startup crash",
+    body: "",
+    files: ["README.md"],
+  });
+  const testOnly = commit({
+    sha: sha("e"),
+    subject: "fix: stop retry loop",
+    body: "",
+    files: ["app/src/test/java/NotesTest.kt"],
+  });
+  for (const item of [docOnly, testOnly]) {
+    assert.equal(classifyCommit(item).evidence, "subject-only");
+    assert.equal(classifyCommit(item).claimable, false);
+    const report = buildReleaseNotes(baseInput, [item]);
+    assert.equal(report.groups.fixes.length, 0);
+    assert.equal(report.groups.unclassified.length, 1);
+  }
+  const withBody = buildReleaseNotes(baseInput, [
+    { ...docOnly, body: "Reproduced in issue 12; startup path guarded." },
+  ]);
+  assert.equal(withBody.groups.fixes.length, 1);
+});
+
 test("empty ref range is reported explicitly, not filled with guesses", () => {
   const report = buildReleaseNotes(baseInput, []);
   assert.equal(report.commitCount, 0);
