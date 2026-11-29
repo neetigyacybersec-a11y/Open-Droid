@@ -109,6 +109,37 @@ test("secrets and PII are redacted in report sections", async () => {
   assert.doesNotMatch(text, /corp\.internal/);
 });
 
+test("device identifiers are redacted in successful reports (172)", async () => {
+  const { runner } = fakeRunner({
+    "dumpsys battery": STOCK_DISCHARGING,
+    "dumpsys power": "WAKE_LOCK example",
+  });
+  const report = await auditEnergyNetwork({
+    packageName: PKG,
+    deviceId: "192.168.1.23:5555",
+    runner,
+  });
+  const text = JSON.stringify(report);
+  assert.equal(report.status, "ok");
+  assert.doesNotMatch(text, /192\.168\.1\.23/);
+  assert.match(text, /\[REDACTED-HOST\]:5555/);
+});
+
+test("all-commands-failed reports redact private endpoints and tokens (172)", async () => {
+  const runner = async () => ({
+    code: 1,
+    stdout: "",
+    stderr: "adb: cannot connect to 10.0.0.5:5555 token=ghp_abcdefghijklmnopqrstuvwxyz12",
+  });
+  const report = await auditEnergyNetwork({ packageName: PKG, runner });
+  assert.equal(report.status, "error");
+  const text = JSON.stringify(report) + report.reason;
+  assert.doesNotMatch(text, /10\.0\.0\.5/);
+  assert.doesNotMatch(text, /ghp_[A-Za-z0-9]+/);
+  assert.match(report.reason, /\[REDACTED-HOST\]/);
+  assert.match(report.reason, /\[REDACTED/);
+});
+
 test("invalid package names are rejected before any device call", async () => {
   const report = await auditEnergyNetwork({
     packageName: "not a package",

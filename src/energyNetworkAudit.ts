@@ -225,13 +225,13 @@ export async function auditEnergyNetwork(input: EnergyAuditInput): Promise<Energ
     return {
       status: "error",
       packageName: pkg,
-      reason: `adb dumps failed: ${failures.join("; ")}`,
+      reason: redact(`adb dumps failed: ${failures.join("; ")}`),
     };
   }
   const report: EnergyOkReport = {
     status: "ok",
     packageName: pkg,
-    deviceId: input.deviceId,
+    deviceId: input.deviceId === undefined ? undefined : redact(input.deviceId),
     summary: "",
     ...dumps,
   };
