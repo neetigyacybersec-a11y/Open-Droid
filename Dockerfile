@@ -14,7 +14,18 @@
 FROM eclipse-temurin:21-jdk AS toolchain
 SHELL ["/bin/bash", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# GitHub-hosted runners repeatedly time out reaching archive.ubuntu.com from
+# this build; use a mirror carrying the same Ubuntu archive.
+RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; do \
+        if [ -f "$f" ]; then \
+          sed -i \
+            -e 's|http://archive.ubuntu.com/ubuntu|https://mirrors.edge.kernel.org/ubuntu|g' \
+            -e 's|http://security.ubuntu.com/ubuntu|https://mirrors.edge.kernel.org/ubuntu|g' \
+            "$f"; \
+        fi; \
+    done \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
         wget unzip curl ca-certificates python3 python3-venv xz-utils unzip \
         libglu1-mesa libpulse0 libx11-6 libxcb1 libxcomposite1 libxcursor1 \
         libxdamage1 libxext6 libxfixes3 libxi6 libxrandr2 libxrender1 libxss1 \
