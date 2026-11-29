@@ -596,7 +596,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = Object.freeze([
   defineTool({
     name: "android_test_plan",
     description:
-      "Plan tests for a feature or changed files: detect frameworks, inventory existing tests, map feature-spec requirements to unit/integration/e2e/manual test cases with risk levels, and separate existing coverage from additions.",
+      "Plan tests for a feature or changed files: detect frameworks, inventory existing tests, map feature-spec requirements to unit/integration/e2e/manual test cases with risk levels, and separate existing coverage from additions. Planning is read-only; saveArtifact is a gated project write that never overwrites unless overwrite is set.",
     schema: ToolSchemas.testPlan,
     handler: (args) => H.handleTestPlan(args),
     category: "testing",
@@ -1969,3 +1969,16 @@ export const TOOL_NAMES: readonly string[] = Object.freeze(
 export const TOOL_ENTRIES: Readonly<Record<string, ToolDefinition>> = Object.freeze(
   Object.fromEntries(TOOL_REGISTRY.map((entry) => [entry.name, entry])),
 );
+
+/**
+ * Path operations for one call. android_test_plan writes into the project only
+ * when saveArtifact is set, so that call needs write authorization (issue 170).
+ */
+export function resolvePathSpecs(
+  name: string,
+  args: Record<string, unknown> | undefined,
+): readonly ToolPathSpec[] {
+  const specs = TOOL_PATH_SPECS[name];
+  if (name !== "android_test_plan" || args?.saveArtifact !== true) return specs;
+  return specs.map((spec) => (spec.field === "projectPath" ? path("projectPath", "write") : spec));
+}

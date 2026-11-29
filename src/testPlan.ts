@@ -81,6 +81,7 @@ export interface TestPlanInput {
   riskLevel?: RiskLevel;
   saveArtifact?: boolean;
   artifactName?: string;
+  overwrite?: boolean;
 }
 
 interface Inventory {
@@ -452,6 +453,18 @@ function isPlainArtifactName(name: string): boolean {
   return basename(name) === name && !name.includes("\\") && name !== "." && name !== "..";
 }
 
+/** Save a rendered plan; returns a refusal reason and never clobbers by default. */
+function saveArtifact(input: TestPlanInput, target: string, markdown: string): string | null {
+  try {
+    writeFileSync(target, markdown, { flag: input.overwrite ? "w" : "wx" });
+    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST")
+      return `artifact already exists: ${basename(target)}`;
+    throw error;
+  }
+}
+
 /** Generate a prioritized test plan. Read-only unless saveArtifact is requested. */
 export function generateTestPlan(input: TestPlanInput): TestPlanReport {
   if (!existsSync(input.projectPath)) return emptyReport(input);
@@ -503,8 +516,9 @@ export function generateTestPlan(input: TestPlanInput): TestPlanReport {
   report.summary = summarize(modules, plan);
   if (input.saveArtifact) {
     const markdown = renderTestPlan(report);
+    const failure = saveArtifact(input, join(input.projectPath, artifactName), markdown);
+    if (failure) return emptyReport(input, failure);
     report.artifact = { path: artifactName, bytes: Buffer.byteLength(markdown, "utf8") };
-    writeFileSync(join(input.projectPath, artifactName), markdown);
   }
   return report;
 }

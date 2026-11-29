@@ -915,7 +915,7 @@ Write a redacted, reproducible diagnostic bundle with metadata, evidence paths a
 
 ### `android_test_plan`
 
-Plan tests for a feature or changed files: detect frameworks, inventory existing tests, map feature-spec requirements to unit/integration/e2e/manual test cases with risk levels, and separate existing coverage from additions.
+Plan tests for a feature or changed files: detect frameworks, inventory existing tests, map feature-spec requirements to unit/integration/e2e/manual test cases with risk levels, and separate existing coverage from additions. Planning is read-only; saveArtifact is a gated project write that never overwrites unless overwrite is set.
 
 - Impact: `read-only`
 - Preconditions: ANDROID_MCP_WORKSPACE covers the project, APK or output path used

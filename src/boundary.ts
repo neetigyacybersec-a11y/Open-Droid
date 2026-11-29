@@ -4,7 +4,7 @@
 // approval, or is refused. Unclassified tools fail closed. Successful payloads
 // are tagged with provenance and framed as untrusted data.
 
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
@@ -15,7 +15,7 @@ import {
   type PathOperation,
   type WorkspacePolicy,
 } from "./workspace.js";
-import { TOOL_ENTRIES, TOOL_PATH_SPECS, TOOL_SOURCES } from "./registry.js";
+import { TOOL_ENTRIES, TOOL_SOURCES, resolvePathSpecs } from "./registry.js";
 import { presentResult, type SourceCategory } from "./provenance.js";
 import {
   APPROVAL_TOKEN_FIELD,
@@ -181,13 +181,18 @@ function authorizePath(
   };
 }
 
+/** No-clobber protects files; write-scoped project directories always exist. */
+function clobbersFile(path: string, overwrite: unknown): boolean {
+  return !overwrite && Boolean(statSync(path, { throwIfNoEntry: false })?.isFile());
+}
+
 export async function runWithBoundary(
   name: string,
   args: Record<string, unknown>,
   handler: (args: Record<string, unknown>) => Promise<CallToolResult>,
   options: BoundaryOptions,
 ): Promise<CallToolResult> {
-  const specs = TOOL_PATH_SPECS[name];
+  const specs = resolvePathSpecs(name, args);
   const now = options.now?.() ?? new Date();
   const policy = options.policy;
   const entry = TOOL_ENTRIES[name];
@@ -247,7 +252,7 @@ export async function runWithBoundary(
       canonical.push(checked);
       primaryTarget ??= checked;
 
-      if (spec.operation === "write" && !args?.overwrite && existsSync(checked)) {
+      if (spec.operation === "write" && clobbersFile(checked, args?.overwrite)) {
         return blockedResult(
           name,
           "overwrite-denied",

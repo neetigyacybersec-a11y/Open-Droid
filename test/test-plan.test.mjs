@@ -200,6 +200,30 @@ test("planning is read-only unless saveArtifact is requested", () => {
   }
 });
 
+test("an existing artifact is never silently overwritten (170)", () => {
+  const root = fixture({ ...BASE_PROJECT, "SPEC.md": SPEC });
+  try {
+    writeFileSync(join(root, "TEST_PLAN.md"), "precious\n");
+    const refused = generateTestPlan({
+      projectPath: root,
+      featureSpecPath: join(root, "SPEC.md"),
+      saveArtifact: true,
+    });
+    assert.equal(refused.status, "error");
+    assert.equal(readFileSync(join(root, "TEST_PLAN.md"), "utf8"), "precious\n");
+    const allowed = generateTestPlan({
+      projectPath: root,
+      featureSpecPath: join(root, "SPEC.md"),
+      saveArtifact: true,
+      overwrite: true,
+    });
+    assert.equal(allowed.status, "ok");
+    assert.match(readFileSync(join(root, "TEST_PLAN.md"), "utf8"), /# Test plan/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("artifact names cannot escape the project root", () => {
   const base = mkdtempSync(join(tmpdir(), "od-testplan-escape-"));
   const root = join(base, "work", "app");

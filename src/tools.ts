@@ -371,6 +371,7 @@ export const ToolSchemas = {
     riskLevel: z.enum(["low", "medium", "high"]).optional(),
     saveArtifact: z.boolean().optional(),
     artifactName: z.string().min(1).optional().describe("Artifact filename, default TEST_PLAN.md"),
+    overwrite: z.boolean().optional().describe("Replace an existing artifact when saving"),
   }),
   testSuiteRun: z.object({
     projectPath: z.string().describe("Absolute path to the Android project root"),

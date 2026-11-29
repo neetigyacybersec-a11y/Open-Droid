@@ -380,6 +380,81 @@ test("permissive mode is an explicit escape hatch with warnings", () => {
   assert.deepEqual(readOnly.meta.warnings, [], "read-only operations do not warn");
 });
 
+test("saving a test plan is a gated local write, planning stays read-only (170)", () => {
+  const plan = entry("android_test_plan");
+  assert.equal(resolveImpact(plan, {}), "read-only");
+  assert.equal(resolveImpact(plan, { saveArtifact: true }), "local-reversible");
+  assert.equal(evaluate("android_test_plan", {}).allowed, true);
+  const gated = evaluate("android_test_plan", { saveArtifact: true });
+  assert.equal(gated.allowed, false);
+  assert.equal(gated.reason, "approval-required");
+  const restricted = evaluate(
+    "android_test_plan",
+    { saveArtifact: true },
+    execution({ ANDROID_MCP_POLICY: "restricted" }),
+  );
+  assert.equal(restricted.reason, "not-allowlisted");
+});
+
+test("saving a test plan needs a write-scoped path grant (170)", async () => {
+  const f = fixture();
+  try {
+    const outside = join(f.base, "outside");
+    mkdirSync(outside, { recursive: true });
+    const grant = Object.freeze({
+      id: "read-only-grant",
+      requestId: "req-1",
+      path: outside,
+      operation: "read",
+      projectRoot: f.workspace.root,
+      expiresAt: LATER.toISOString(),
+    });
+    let called = false;
+    const blocked = await runWithBoundary(
+      "android_test_plan",
+      { projectPath: outside, saveArtifact: true },
+      async () => {
+        called = true;
+        return { content: [{ type: "text", text: "ok" }], isError: false };
+      },
+      {
+        policy: f.workspace,
+        execution: execution({ ANDROID_MCP_POLICY: "permissive" }),
+        approvals: createApprovalLedger(),
+        grants: [grant],
+        requestId: "req-1",
+        now: () => NOW,
+      },
+    );
+    assert.equal(called, false, "a read grant must not authorize a project write");
+    assert.equal(blocked.isError, true);
+    assert.match(blocked.content[0].text, /operation=write/);
+
+    const writeGrant = Object.freeze({ ...grant, id: "write-grant", operation: "write" });
+    let allowedCall = false;
+    const allowed = await runWithBoundary(
+      "android_test_plan",
+      { projectPath: outside, saveArtifact: true },
+      async () => {
+        allowedCall = true;
+        return { content: [{ type: "text", text: "ok" }], isError: false };
+      },
+      {
+        policy: f.workspace,
+        execution: execution({ ANDROID_MCP_POLICY: "permissive" }),
+        approvals: createApprovalLedger(),
+        grants: [writeGrant],
+        requestId: "req-1",
+        now: () => NOW,
+      },
+    );
+    assert.equal(allowedCall, true, "a write grant authorizes the same call");
+    assert.equal(allowed.isError, false);
+  } finally {
+    rmSync(f.base, { recursive: true, force: true });
+  }
+});
+
 test("Gradle publish-like tasks are classified as production-impacting", () => {
   const gradle = entry("gradle_task");
   assert.equal(resolveImpact(gradle, { task: ":app:assembleDebug" }), "destructive");

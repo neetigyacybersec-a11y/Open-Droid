@@ -242,6 +242,9 @@ export function resolveImpact(entry: ToolDefinition, args: unknown): ImpactClass
   const record = argumentRecord(args);
   // Every tool with an `args` array here is a scoped Gradle tool. Callers can
   // append extra tasks to those commands, so classify the appended values too.
+  // Saving a test plan writes into the project even though the tool itself is
+  // registered read-only (issue 170).
+  if (record.saveArtifact === true) return "local-reversible";
   const values = [record.task, ...(Array.isArray(record.args) ? record.args : [])];
   for (const value of values) {
     if (typeof value !== "string") continue;
@@ -569,6 +572,19 @@ function approvalGuidance(request: ApprovalRequest): readonly string[] {
   ]);
 }
 
+/** A read-only tool can refine its impact from its arguments (issue 170). */
+function argumentWrite(entry: ToolDefinition, impact: ImpactClass): boolean {
+  return entry.risk === "read-only" && impact !== "read-only";
+}
+
+function needsApproval(entry: ToolDefinition, impact: ImpactClass): boolean {
+  return entry.approval !== "none" || impact === "production" || argumentWrite(entry, impact);
+}
+
+function restrictedTool(entry: ToolDefinition, impact: ImpactClass): boolean {
+  return entry.risk !== "read-only" || impact === "production" || argumentWrite(entry, impact);
+}
+
 export interface EvaluatePolicyOptions {
   entry: ToolDefinition;
   args: unknown;
@@ -626,7 +642,7 @@ export function evaluateToolPolicy(options: EvaluatePolicyOptions): ToolPolicyDe
 
   if (
     policy.mode === "restricted" &&
-    (entry.risk !== "read-only" || impact === "production") &&
+    restrictedTool(entry, impact) &&
     !isAllowlisted(policy, entry)
   ) {
     return blocked("not-allowlisted", `not-allowlisted: ${entry.name}`, {
@@ -638,8 +654,7 @@ export function evaluateToolPolicy(options: EvaluatePolicyOptions): ToolPolicyDe
     });
   }
 
-  const requiresApproval =
-    policy.mode !== "permissive" && (entry.approval !== "none" || impact === "production");
+  const requiresApproval = policy.mode !== "permissive" && needsApproval(entry, impact);
   if (!requiresApproval) {
     return {
       allowed: true,
