@@ -34,7 +34,7 @@ const STOCK_DISCHARGING = `Current Battery Service state:
 test("battery and jobs parse from stock dumps output; sections report availability", async () => {
   const { runner, calls } = fakeRunner({
     "dumpsys battery": STOCK_DISCHARGING,
-    [`dumpsys jobstats ${PKG}`]: `Jobstats ${PKG}: run-count=5, time=120ms\n`,
+    "dumpsys jobscheduler": `u0a42 ${PKG}\n  Job{id=7}\n`,
   });
   const report = await auditEnergyNetwork({ packageName: PKG, runner });
   assert.equal(report.packageName, PKG);
@@ -43,7 +43,7 @@ test("battery and jobs parse from stock dumps output; sections report availabili
   assert.equal(report.battery.charging, false);
   assert.equal(report.battery.status, "discharging");
   assert.equal(report.battery.health, "Good");
-  assert.equal(report.jobs.available, true, "jobstats available when stdout mentions the package");
+  assert.equal(report.jobs.available, true, "jobscheduler output exposes the package");
   assert.ok(report.jobs.items.some((l) => l.includes(PKG)));
   assert.equal(calls[0].cmd, "adb", "adb used");
   assert.ok(calls.some((c) => c.args.includes("shell") && c.args.includes("dumpsys")));
@@ -70,7 +70,7 @@ test("stock battery service fields distinguish charging sources, full and unknow
 
 test("alarms and wake locks are included where dumps power exposes them", async () => {
   const { runner } = fakeRunner({
-    [`dumpsys jobstats ${PKG}`]: `pkg=${PKG} user@corp.internal 0 errors=10\n`,
+    "dumpsys jobscheduler": `u0a42 ${PKG} user@corp.internal 0 errors=10\n`,
     "dumpsys power": "Power Manager State: WAKE_LOCK held by android.net.wifi.pqvw",
     "dumpsys netstats": "rx_bytes=1024 tx_bytes=512\n",
   });
@@ -138,6 +138,52 @@ test("all-commands-failed reports redact private endpoints and tokens (172)", as
   assert.doesNotMatch(text, /ghp_[A-Za-z0-9]+/);
   assert.match(report.reason, /\[REDACTED-HOST\]/);
   assert.match(report.reason, /\[REDACTED/);
+});
+
+test("include flags skip device commands and sections (171)", async () => {
+  const { runner, calls } = fakeRunner({
+    "dumpsys battery": STOCK_DISCHARGING,
+    "dumpsys jobscheduler": `u0a42 ${PKG}\n`,
+  });
+  const report = await auditEnergyNetwork({
+    packageName: PKG,
+    runner,
+    includeJobs: false,
+    includeAlarms: false,
+    includeWakeLocks: false,
+    includeNetwork: false,
+  });
+  const commands = calls.map((call) => call.args.join(" ")).join("\n");
+  assert.equal(report.status, "ok");
+  assert.doesNotMatch(commands, /jobscheduler|dumpsys alarm|dumpsys power|dumpsys netstats/);
+  assert.equal(report.jobs.available, false);
+  assert.equal(report.alarms.available, false);
+  assert.equal(report.wakeLocks.available, false);
+  assert.equal(report.network.available, false);
+});
+
+test("jobscheduler uses token matching and reports an unavailable service (171)", async () => {
+  const { runner } = fakeRunner({
+    "dumpsys battery": STOCK_DISCHARGING,
+    "dumpsys jobscheduler": `u0a42 ${PKG}\n  Job{id=7}\nu0a43 ${PKG}.other\n`,
+    "dumpsys alarm": `RTC #0: alarm ${PKG}.other\n`,
+  });
+  const report = await auditEnergyNetwork({ packageName: PKG, runner });
+  assert.equal(report.status, "ok");
+  assert.equal(report.jobs.items.length, 1, "only the exact package token is attributed");
+  assert.ok(!report.jobs.items.some((item) => item.includes(`${PKG}.other`)));
+  assert.equal(report.alarms.available, false, "a prefix collision is not an alarm for this package");
+
+  const unavailable = await auditEnergyNetwork({
+    packageName: PKG,
+    runner: async (cmd, args) =>
+      args.includes("jobscheduler")
+        ? { code: 1, stdout: "", stderr: "service not found" }
+        : fakeRunner({ "dumpsys battery": STOCK_DISCHARGING }).runner(cmd, args),
+  });
+  assert.equal(unavailable.status, "ok", "one unavailable service is not a total failure");
+  assert.equal(unavailable.jobs.available, false);
+  assert.match(String(unavailable.jobs.note), /jobscheduler/);
 });
 
 test("invalid package names are rejected before any device call", async () => {

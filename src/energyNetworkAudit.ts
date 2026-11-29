@@ -19,11 +19,13 @@ export interface BatteryInfo {
 export interface JobsInfo {
   available: boolean;
   items: string[];
+  note?: string;
 }
 
 export interface AlarmsInfo {
   available: boolean;
   items: string[];
+  note?: string;
 }
 
 export interface WakeLocksInfo {
@@ -63,6 +65,10 @@ export interface EnergyAuditInput {
   packageName: string;
   deviceId?: string;
   runner?: (cmd: string, args: string[]) => Promise<RunResult>;
+  includeJobs?: boolean;
+  includeAlarms?: boolean;
+  includeWakeLocks?: boolean;
+  includeNetwork?: boolean;
 }
 
 const SHELL_TIMEOUT_MS = 30_000;
@@ -135,12 +141,15 @@ function parseBattery(stdout: string): BatteryInfo {
 }
 
 function parsePackageLines(stdout: string, pkg: string, limit: number): string[] {
-  return stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line && line.includes(pkg))
-    .slice(0, limit)
-    .map(redact);
+  return (
+    stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      // Exact token match: com.example.app must not match com.example.application.
+      .filter((line) => line.split(/[^A-Za-z0-9_.]+/).includes(pkg))
+      .slice(0, limit)
+      .map(redact)
+  );
 }
 
 function parseJobs(stdout: string, pkg: string): JobsInfo {
@@ -202,23 +211,48 @@ export async function auditEnergyNetwork(input: EnergyAuditInput): Promise<Energ
     return { status: "error", packageName: pkg, reason: "invalid package name" };
   const runner = input.runner ?? ((cmd, args) => run(cmd, args, { timeout: SHELL_TIMEOUT_MS }));
   const failures: string[] = [];
+  const unavailable = new Set<string>();
   let calls = 0;
-  const shell = async (cmds: string[]): Promise<string> => {
+  const shell = async (cmds: string[], service?: string): Promise<string> => {
     calls += 1;
     const res = await runner("adb", [...adbArgs(input.deviceId), "shell", ...cmds]);
     if (res.code !== 0) {
       failures.push((res.stderr || res.stdout || `exit ${res.code}`).trim());
+      if (service) unavailable.add(service);
       return "";
     }
     return res.stdout ?? "";
   };
+  const includeJobs = input.includeJobs !== false;
+  const includeAlarms = input.includeAlarms !== false;
+  const includeWakeLocks = input.includeWakeLocks !== false;
+  const includeNetwork = input.includeNetwork !== false;
   const dumps = {
-    battery: parseBattery(await shell(["dumpsys", "battery"])),
-    jobs: parseJobs(await shell(["dumpsys", "jobstats", pkg]), pkg),
-    alarms: parseAlarms(await shell(["dumpsys", "alarm"]), pkg),
-    wakeLocks: parseWakeLocks(await shell(["dumpsys", "power"])),
-    network: parseNetwork(await shell(["dumpsys", "netstats"])),
+    battery: parseBattery(await shell(["dumpsys", "battery"], "battery")),
+    jobs: includeJobs
+      ? parseJobs(await shell(["dumpsys", "jobscheduler"], "jobscheduler"), pkg)
+      : { available: false, items: [], note: "omitted: includeJobs=false" },
+    alarms: includeAlarms
+      ? parseAlarms(await shell(["dumpsys", "alarm"], "alarm"), pkg)
+      : { available: false, items: [], note: "omitted: includeAlarms=false" },
+    wakeLocks: includeWakeLocks
+      ? parseWakeLocks(await shell(["dumpsys", "power"], "power"))
+      : {
+          available: false,
+          items: [],
+          note: "omitted: includeWakeLocks=false",
+        },
+    network: includeNetwork
+      ? parseNetwork(await shell(["dumpsys", "netstats"], "netstats"))
+      : {
+          available: false,
+          packageScoped: false,
+          items: [],
+          note: "omitted: includeNetwork=false",
+        },
   };
+  if (unavailable.has("jobscheduler"))
+    dumps.jobs = { ...dumps.jobs, note: "dumpsys jobscheduler is unavailable on this device" };
   // All dumps failing means the device was never reachable; a partial failure
   // is an unsupported metric and is reported as unavailable by its parser.
   if (failures.length === calls) {
