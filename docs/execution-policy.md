@@ -87,15 +87,33 @@ by their base risk, so review unusual build logic yourself.
 2. A human or host reviews the tool, target, impact, preview and expiry. The
    server does not display an interactive confirmation prompt.
 
-3. The reviewer signs that exact request out of band:
+3. The reviewer signs that exact request out of band. The request may be
+   passed as an argument, on stdin, or via `--file` — no fragile quoting:
 
    ```bash
    ANDROID_MCP_APPROVAL_SECRET="$(cat .approval-secret)" \
      npm run approve -- 'eyJ2ZXJzaW9uIjoxLCJpZCI6...'
    ```
 
-   The command prints one token. Use `-- --json` to print the decoded request
-   and token together.
+   `--json` prints a structured result to stdout only (diagnostics go to
+   stderr) with `token`, `requestId`, `expiresAt`, `fingerprint`, `passAs`
+   and `singleUse`. `--out <path>` writes the token or JSON to a file with
+   mode `0600` instead of stdout.
+
+   Bash — sign and retry without retyping:
+
+   ```bash
+   REQ='eyJ2ZXJzaW9uIjoxLCJpZCI6...'   # approval-request=... from the blocked result
+   TOKEN=$(printf '%s' "$REQ" | ANDROID_MCP_APPROVAL_SECRET="$SECRET" \
+     npm run approve -- --json | jq -r .token)
+   ```
+
+   PowerShell — sign and retry without retyping:
+
+   ```powershell
+   $req = 'eyJ2ZXJzaW9uIjoxLCJpZCI6...'
+   $token = (npm run approve -- --json $req | ConvertFrom-Json).token
+   ```
 
 4. Retry the same tool with the same arguments plus a top-level
    `approvalToken`. The token is stripped before the handler receives the
@@ -117,10 +135,22 @@ A token is bound to all of the following:
 - the canonical argument set, including target identifiers and paths,
 - its issue and expiry timestamps.
 
+The action fingerprint covers only the canonical action — tool, policy key,
+impact and validated arguments. Display timestamps and transport request IDs
+stay out of it, so retrying an identical action always revalidates the same
+fingerprint. Each token itself is single-use: a failed attempt reissues a
+fresh `approval-request` for the identical action (same fingerprint), so a
+retry loop re-signs the newest request rather than reusing a consumed token.
+Any change to the operation, target, workspace/device identity or a
+security-relevant argument changes the fingerprint and invalidates prior
+approvals.
+
 Approval tokens are single-use. Replaying a consumed token returns
 `reason=approval-replayed`. Altering an argument returns
 `reason=approval-mismatch`. Forged or tampered signatures return
 `reason=approval-invalid`. Expired tokens return `reason=approval-expired`.
+Every failed approval reason includes a fresh, valid `approval-request` for
+the current action so the signer can proceed immediately.
 
 In `balanced` or `restricted` mode without an approval secret, gated calls
 return `reason=approval-unconfigured` and no request is issued. Set the secret

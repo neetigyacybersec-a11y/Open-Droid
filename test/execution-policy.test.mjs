@@ -4,7 +4,7 @@
 // alternate-wrapper bypasses and audit output.
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,6 +13,7 @@ import {
   APPROVAL_TOKEN_FIELD,
   IMPACT_CLASSES,
   baseImpact,
+  buildApprovalRequest,
   createApprovalLedger,
   createExecutionPolicy,
   decodeApprovalRequest,
@@ -722,4 +723,79 @@ test("the out-of-band CLI signs a blocked request end to end", async () => {
   } finally {
     rmSync(f.base, { recursive: true, force: true });
   }
+});
+
+// ISSUE-166: sign-and-retry ergonomics — stdin and file input, structured
+// JSON pass-through fields, restrictive output files, redacted diagnostics.
+
+function runApprove(args, { input, secret = SECRET } = {}) {
+  const repo = join(import.meta.dirname, "..");
+  return spawnSync(process.execPath, [join(repo, "scripts", "approve.mjs"), ...args], {
+    encoding: "utf8",
+    input,
+    env: { ...process.env, ANDROID_MCP_APPROVAL_SECRET: secret },
+  });
+}
+
+function sampleRequest() {
+  const request = buildApprovalRequest(
+    entry("adb_shell"),
+    { deviceId: "emulator-5554", command: "echo hi" },
+    execution(),
+    NOW,
+  );
+  return encodeApprovalRequest(request);
+}
+
+test("the signer accepts an approval request from stdin (166)", () => {
+  const result = runApprove(["--json"], { input: `${sampleRequest()}\n` });
+  assert.equal(result.status, 0, result.stderr);
+  const payload = JSON.parse(result.stdout);
+  assert.match(payload.token, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+  assert.equal(payload.passAs, APPROVAL_TOKEN_FIELD);
+});
+
+test("the signer reads a request from a file and writes tokens to a 0600 file (166)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "android-mcp-approve-"));
+  try {
+    const requestFile = join(dir, "request.txt");
+    writeFileSync(requestFile, `${sampleRequest()}\n`, "utf8");
+
+    const parsed = runApprove(["--json", "--file", requestFile]);
+    assert.equal(parsed.status, 0, parsed.stderr);
+    assert.equal(JSON.parse(parsed.stdout).passAs, APPROVAL_TOKEN_FIELD);
+
+    const tokenFile = join(dir, "token.txt");
+    const written = runApprove(["--file", requestFile, "--out", tokenFile]);
+    assert.equal(written.status, 0, written.stderr);
+    assert.equal(written.stdout.trim(), "", "--out keeps stdout empty");
+    assert.equal(statSync(tokenFile).mode & 0o777, 0o600, "token file must be 0600");
+    assert.match(readFileSync(tokenFile, "utf8").trim(), /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("JSON mode exposes exact pass-through fields and never leaks the secret (166)", () => {
+  const request = sampleRequest();
+  const decoded = decodeApprovalRequest(request);
+  const result = runApprove(["--json", request]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, "", "diagnostics belong on stderr, not alongside JSON");
+  const payload = JSON.parse(result.stdout);
+  assert.equal(payload.requestId, decoded.id);
+  assert.equal(payload.expiresAt, decoded.expiresAt);
+  assert.equal(payload.fingerprint, decoded.fingerprint);
+  assert.equal(payload.passAs, APPROVAL_TOKEN_FIELD);
+  assert.equal(payload.singleUse, true);
+  assert.ok(!result.stdout.includes(SECRET), "structured output must not contain the secret");
+});
+
+test("signer failures stay redacted on stderr (166)", () => {
+  const malformed = "not-a-valid-request!!!";
+  const result = runApprove(["--json", malformed], { input: undefined });
+  assert.notEqual(result.status, 0);
+  assert.equal(result.stdout, "", "no partial JSON on failure");
+  assert.ok(!result.stderr.includes(malformed), "stderr must not echo the raw request");
+  assert.ok(!result.stderr.includes(SECRET), "stderr must not contain the secret");
 });
