@@ -49,7 +49,7 @@ for (const id of ids) {
 // separately and must also be in the offline cache. Hilt needs Kotlin + kapt
 // applied before it.
 const hasHilt = pluginIds.some((p) => p.startsWith('com.google.dagger.hilt.android:'));
-const pluginLines = ['id("com.android.application") version "8.7.2"'];
+const pluginLines = ['id("com.android.application") version "8.9.1"'];
 if (hasHilt) {
   pluginLines.push('id("org.jetbrains.kotlin.android") version "2.0.21"');
   pluginLines.push('id("org.jetbrains.kotlin.kapt") version "2.0.21"');
@@ -75,7 +75,7 @@ fs.writeFileSync(path.join(warm, 'build.gradle.kts'), `plugins {
 }
 android {
     namespace = "warm.pack"
-    compileSdk = 35
+    compileSdk = 36
 }
 dependencies {
 ${depBlock}

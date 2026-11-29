@@ -82,11 +82,11 @@ test('android-matrix runs assembleDebug + testDebugUnitTest + lintDebug', () => 
   assert.ok(!ci.includes('--offline'), 'CI resolves online — the offline guarantee is the vendored toolchain, not CI');
 });
 
-test('android-instrumented job runs connected tests on API 35', () => {
+test('android-instrumented job runs connected tests on API 36', () => {
   assert.ok(ci.includes('android-instrumented:'), 'android-instrumented job must exist');
   const inst = ci.slice(ci.indexOf('android-instrumented:'), ci.indexOf('docker:'));
   assert.ok(inst.includes('connectedDebugAndroidTest'), 'must run connectedDebugAndroidTest');
-  assert.ok(inst.includes('android-35') || inst.includes('sysimg'), 'must target API 35');
+  assert.ok(inst.includes('android-36') || inst.includes('sysimg'), 'must target API 36');
   assert.ok(inst.includes('runs-on: ubuntu-latest'), 'emulator job must be ubuntu (KVM)');
 });
 

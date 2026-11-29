@@ -63,7 +63,7 @@ check-lifecycle:
 	node scripts/lifecycle-matrix.mjs --check
 
 emulator:
-	bash -c 'source .toolchain/env.sh && emulator -avd $${AVD_NAME:-Pixel_9_API_35} -no-snapshot-load'
+	bash -c 'source .toolchain/env.sh && emulator -avd $${AVD_NAME:-Pixel_9_API_36} -no-snapshot-load'
 
 screenshot:
 	bash -c 'source .toolchain/env.sh && mkdir -p screenshots && adb shell screencap -p /sdcard/screen.png && adb pull /sdcard/screen.png screenshots/screen.png'

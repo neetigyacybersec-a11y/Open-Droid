@@ -1,5 +1,5 @@
 {
-  "//": "FR-R1 / ISSUE-17 dependency packs (read by scripts/pack-matrix.mjs). Pins chosen to match the template stack (AGP 8.7.2, Kotlin 2.0.21, compileSdk 35); verify all pins resolve on the first online warm run and adjust there, not here, only if an artifact does not exist.",
+  "//": "FR-R1 / ISSUE-17 dependency packs (read by scripts/pack-matrix.mjs). Pins chosen to match the template stack (AGP 8.9.1, Kotlin 2.0.21, compileSdk 36); verify all pins resolve on the first online warm run and adjust there, not here, only if an artifact does not exist.",
   "pinSource": "template stack era, 2026-11-06",
   "packs": {
     "compose": {

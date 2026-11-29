@@ -21,7 +21,7 @@ Errors observed when installing on a fresh host and how this repo prevents them:
 | Symptom | Root cause | Fix (now built in) |
 |---|---|---|
 | `Could not resolve com.android.tools.build:gradle:... No cached version available for offline mode.` | `--offline` used before any online build populated the Gradle cache | `make setup` now warms the cache once (see `scripts/warm-cache.sh`); then `--offline` works |
-| `AGP X tested up to compileSdk 34, but project uses 35` | AGP version too old for target SDK | Template uses AGP 8.7.2 which supports `compileSdk 35` |
+| `AGP X tested up to compileSdk 35, but project uses 36` | AGP version too old for target SDK | Template uses AGP 8.9.1 which supports `compileSdk 36` |
 | `package="..." in AndroidManifest.xml is no longer supported` | Legacy manifest attribute | Template sets `namespace` in `build.gradle.kts` only; no `package=` attr |
 | `resource mipmap/ic_launcher not found` | Manifest referenced missing icons | Template ships adaptive launcher icons (`mipmap-anydpi-v26`) |
 | `source/target value 8 is obsolete` | Old Java target | Template uses Java 17 |

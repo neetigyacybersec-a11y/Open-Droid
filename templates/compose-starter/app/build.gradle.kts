@@ -23,12 +23,12 @@ if (hasReleaseKeystore) {
 
 android {
     namespace = "com.example.starter"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.example.starter"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = project.extra["resolvedVersionCode"] as Int
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

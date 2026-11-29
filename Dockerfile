@@ -53,7 +53,7 @@ ENV ANDROID_HOME=/opt/android-sdk
 ENV ANDROID_SDK_ROOT=/opt/android-sdk
 # Kept as Docker ENV so PATH can include the build-tools directory; the test
 # suite asserts it matches ANDROID_BUILD_TOOLS in versions.env.
-ENV ANDROID_BUILD_TOOLS=35.0.0
+ENV ANDROID_BUILD_TOOLS=36.0.0
 ENV PATH="${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools:${ANDROID_HOME}/emulator:${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}:/app/.toolchain/gradle/bin:/app/.toolchain/python-venv/bin:/opt/maestro/bin:/usr/local/bin:${PATH}"
 
 RUN . /app/versions.env && mkdir -p ${ANDROID_HOME}/cmdline-tools \
@@ -71,10 +71,10 @@ RUN . /app/versions.env && sdkmanager --install \
         "platforms;${ANDROID_PLATFORM}" \
         "build-tools;${ANDROID_BUILD_TOOLS}" \
         "emulator" \
-        "system-images;android-35;default;x86_64"
+        "system-images;${ANDROID_PLATFORM};default;x86_64"
 RUN . /app/versions.env \
     && echo "no" | avdmanager create avd -n "$AVD_NAME" \
-        -k "system-images;android-35;default;x86_64" -d "$AVD_DEVICE"
+        -k "system-images;${ANDROID_PLATFORM};default;x86_64" -d "$AVD_DEVICE"
 
 # Gradle: bundled into /app/.toolchain so resolveGradleExecutable() finds it
 # without a prepared shell; GRADLE_USER_HOME keeps caches outside read-only /app.
