@@ -769,7 +769,10 @@ test("the signer reads a request from a file and writes tokens to a 0600 file (1
     const written = runApprove(["--file", requestFile, "--out", tokenFile]);
     assert.equal(written.status, 0, written.stderr);
     assert.equal(written.stdout.trim(), "", "--out keeps stdout empty");
-    assert.equal(statSync(tokenFile).mode & 0o777, 0o600, "token file must be 0600");
+    if (process.platform !== "win32") {
+      // NTFS does not report POSIX permission bits; 0600 applies on POSIX hosts.
+      assert.equal(statSync(tokenFile).mode & 0o777, 0o600, "token file must be 0600");
+    }
     assert.match(readFileSync(tokenFile, "utf8").trim(), /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
