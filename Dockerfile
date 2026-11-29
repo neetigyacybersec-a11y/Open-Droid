@@ -14,13 +14,13 @@
 FROM eclipse-temurin:21-jdk AS toolchain
 SHELL ["/bin/bash", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive
-# GitHub-hosted runners repeatedly time out reaching archive.ubuntu.com from
-# this build; use a mirror carrying the same Ubuntu archive.
-RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; do \
+# GitHub-hosted runners intermittently time out reaching individual Ubuntu
+# mirrors; list several so apt can fall back when one is unreachable.
+RUN for f in /etc/apt/sources.list.d/*.sources; do \
         if [ -f "$f" ]; then \
           sed -i \
-            -e 's|http://archive.ubuntu.com/ubuntu|https://mirrors.edge.kernel.org/ubuntu|g' \
-            -e 's|http://security.ubuntu.com/ubuntu|https://mirrors.edge.kernel.org/ubuntu|g' \
+            -e 's|http://archive.ubuntu.com/ubuntu|https://mirrors.edge.kernel.org/ubuntu https://mirror.math.princeton.edu/pub/ubuntu http://archive.ubuntu.com/ubuntu|g' \
+            -e 's|http://security.ubuntu.com/ubuntu|https://mirrors.edge.kernel.org/ubuntu https://mirror.math.princeton.edu/pub/ubuntu http://security.ubuntu.com/ubuntu|g' \
             "$f"; \
         fi; \
     done \
