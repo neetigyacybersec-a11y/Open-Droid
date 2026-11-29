@@ -32,41 +32,15 @@ fi
 # other local resources. Sync the whole tree so linked files exist globally.
 skill_sync() {
   local src="$1" dst="$2"
+  # The destination is always a fresh staging directory, so an in-place rsync
+  # failure cannot damage an installed skill (issue 179).
   if [ "${ANDROID_MCP_SKILL_COPY:-auto}" != "copy" ] && command -v rsync >/dev/null 2>&1; then
     # --checksum: skill edits are usually small and can share an mtime second;
     # the default size+mtime quick check would then leave a stale global copy.
-    if ! rsync -a --checksum --delete "$src/" "$dst/"; then
-      return 1
-    fi
+    rsync -a --checksum --delete "$src/" "$dst/" || return 1
     return 0
   fi
-
-  # Fallback for hosts without rsync (e.g. Windows Git Bash): stage a full
-  # copy, then replace only this owned skill directory. The staged copy means a
-  # failed copy never damages the previously installed skill.
-  local tmp backup
-  tmp="$(mktemp -d "${dst}.tmp.XXXXXX")" || return 1
-  if ! cp -a "$src/." "$tmp/"; then
-    rm -rf "$tmp"
-    return 1
-  fi
-  if [ -e "$dst" ]; then
-    backup="${dst}.old.$$"
-    rm -rf "$backup"
-    if ! mv "$dst" "$backup"; then
-      rm -rf "$tmp"
-      return 1
-    fi
-    if ! mv "$tmp" "$dst"; then
-      mv "$backup" "$dst" || true
-      rm -rf "$tmp"
-      return 1
-    fi
-    rm -rf "$backup"
-  elif ! mv "$tmp" "$dst"; then
-    rm -rf "$tmp"
-    return 1
-  fi
+  cp -a "$src/." "$dst/" || return 1
 }
 
 if [ -d "$SKILLS_SRC" ]; then
@@ -75,61 +49,92 @@ if [ -d "$SKILLS_SRC" ]; then
     exit 1
   fi
 
+  MANIFEST="$SKILLS_DST/.android-mcp-manifest"
+  if [ -e "$MANIFEST" ] && [ ! -f "$MANIFEST" ]; then
+    echo "[register] FAILED $MANIFEST is not a regular file" >&2
+    exit 1
+  fi
+  stage="$(mktemp -d "${SKILLS_DST}.stage.XXXXXX")" || exit 1
+  backup="$stage/backup"
+  mkdir -p "$backup"
+  moved=()
+  restore() {
+    for entry in ${moved[@]+"${moved[@]}"}; do
+      name="${entry%%:*}"
+      saved="${entry#*:}"
+      rm -rf "$SKILLS_DST/$name"
+      if [ -e "$backup/$saved" ]; then
+        mv "$backup/$saved" "$SKILLS_DST/$name" || true
+      fi
+    done
+  }
+  trap 'restore; rm -rf "$stage"' EXIT
+
   count=0
-  failures=0
+  names=()
   for d in "$SKILLS_SRC"/*/; do
     [ -d "$d" ] || continue
     name="$(basename "$d")"
     [ -f "$d/SKILL.md" ] || continue
-    if skill_sync "$d" "$SKILLS_DST/$name"; then
+    if skill_sync "$d" "$stage/$name"; then
       count=$((count+1))
+      names+=("$name")
     else
       echo "[register] FAILED could not install skill '$name' from $d" >&2
-      failures=$((failures+1))
+      exit 1
     fi
   done
+  ok "Staged $count skills (manifest unchanged until activation)"
 
-  if [ "$failures" -gt 0 ]; then
-    echo "[register] FAILED $failures skill(s) were not installed; manifest left unchanged" >&2
-    exit 1
-  fi
-  ok "Installed/refreshed $count skills into $SKILLS_DST"
-
-  # Prune only skills that were previously installed by THIS repo (tracked in a
-  # manifest), so unrelated user skills in the global skills dir are never
-  # deleted. The manifest is rewritten on every successful run.
-  MANIFEST="$SKILLS_DST/.android-mcp-manifest"
-  pruned=0
+  # Prune only skills previously installed by THIS repo (tracked in the old
+  # manifest), so unrelated user skills are never deleted.
+  prune=()
   if [ -f "$MANIFEST" ]; then
-    while IFS= read -r name; do
-      [ -n "$name" ] || continue
-      if [ ! -d "$SKILLS_SRC/$name" ] && [ -d "$SKILLS_DST/$name" ]; then
-        rm -rf "$SKILLS_DST/$name"
-        pruned=$((pruned+1))
+    while IFS= read -r old; do
+      [ -n "$old" ] || continue
+      keep=false
+      for name in ${names[@]+"${names[@]}"}; do
+        [ "$name" = "$old" ] && keep=true
+      done
+      if [ "$keep" = false ] && [ -d "$SKILLS_DST/$old" ]; then
+        prune+=("$old")
       fi
     done < "$MANIFEST"
   fi
-  if [ "$pruned" -gt 0 ]; then
-    ok "Pruned $pruned skill(s) no longer present in skills/"
-  fi
-
   # One-time cleanup of skills removed/renamed by the 2026-10 consolidation.
   # (Safe: only the eight names this repo dropped; unrelated user skills untouched.)
   for legacy in android-design-tokens design-system-tokens compose-accessibility \
                 android-accessibility-audit android-material3-design motion-design \
                 uiux-design-foundations android-adaptive-layouts; do
     if [ -d "$SKILLS_DST/$legacy" ]; then
-      rm -rf "$SKILLS_DST/$legacy"
-      pruned=$((pruned+1))
+      prune+=("$legacy")
     fi
   done
-  # Write the current manifest (one skill name per line).
-  : > "$MANIFEST"
-  for d in "$SKILLS_SRC"/*/; do
-    name="$(basename "$d")"
-    [ -f "$d/SKILL.md" ] || continue
-    printf '%s\n' "$name" >> "$MANIFEST"
+
+  : > "$stage/manifest"
+  for name in ${names[@]+"${names[@]}"}; do
+    printf '%s\n' "$name" >> "$stage/manifest"
   done
+
+  # Switch the whole set only after every staged copy succeeded.
+  for name in ${names[@]+"${names[@]}"}; do
+    if [ -e "$SKILLS_DST/$name" ]; then
+      mv "$SKILLS_DST/$name" "$backup/$name" || exit 1
+      moved+=("$name:$name")
+    fi
+    mv "$stage/$name" "$SKILLS_DST/$name" || exit 1
+  done
+  for name in ${prune[@]+"${prune[@]}"}; do
+    mv "$SKILLS_DST/$name" "$backup/prune-$name" || exit 1
+    moved+=("$name:prune-$name")
+  done
+  mv "$stage/manifest" "$MANIFEST" || exit 1
+  trap - EXIT
+  rm -rf "$stage"
+  ok "Installed/refreshed $count skills into $SKILLS_DST"
+  if [ "${#prune[@]}" -gt 0 ]; then
+    ok "Pruned ${#prune[@]} skill(s) no longer present in skills/"
+  fi
 else
   warn "skills/ not found at $SKILLS_SRC"
 fi

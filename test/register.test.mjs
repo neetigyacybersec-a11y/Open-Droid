@@ -268,6 +268,65 @@ test("a failed sync is reported and never claims success", (t) => {
   );
 });
 
+posixTest("a partial rsync failure leaves installed skills and manifest intact (179)", (t) => {
+  const context = fixture({
+    "hub/SKILL.md": "original hub\n",
+    "other/SKILL.md": "original other\n",
+  });
+  t.after(() => rmSync(context.root, { recursive: true, force: true }));
+  assert.equal(register(context).status, 0, "initial registration succeeds");
+  const manifest = join(context.dst, ".android-mcp-manifest");
+  const before = readFileSync(manifest, "utf8");
+
+  const fakeBin = join(context.root, "fake-bin");
+  mkdirSync(fakeBin, { recursive: true });
+  writeFileSync(
+    join(fakeBin, "rsync"),
+    '#!/usr/bin/env bash\ndest="\${@: -1}"\nmkdir -p "$dest"\nprintf partial > "$dest/SKILL.md"\nexit 1\n',
+    { mode: 0o755 },
+  );
+  writeFileSync(join(context.src, "hub", "SKILL.md"), "new hub\n");
+  const result = register(context, {}, fakeBin);
+  assert.notEqual(result.status, 0);
+  assert.equal(readFileSync(join(context.dst, "hub", "SKILL.md"), "utf8"), "original hub\n");
+  assert.equal(readFileSync(join(context.dst, "other", "SKILL.md"), "utf8"), "original other\n");
+  assert.equal(readFileSync(manifest, "utf8"), before);
+});
+
+posixTest("a fallback-copy failure leaves installed skills and manifest intact (179)", (t) => {
+  const context = fixture({
+    "hub/SKILL.md": "original hub\n",
+    "other/SKILL.md": "original other\n",
+  });
+  t.after(() => rmSync(context.root, { recursive: true, force: true }));
+  assert.equal(register(context).status, 0, "initial registration succeeds");
+  const manifest = join(context.dst, ".android-mcp-manifest");
+  const before = readFileSync(manifest, "utf8");
+  writeFileSync(join(context.src, "hub", "SKILL.md"), "new hub\n");
+
+  const fakeBin = join(context.root, "fake-bin");
+  mkdirSync(fakeBin, { recursive: true });
+  writeFileSync(join(fakeBin, "cp"), "#!/usr/bin/env bash\nexit 1\n", { mode: 0o755 });
+  const result = register(context, { ANDROID_MCP_SKILL_COPY: "copy" }, fakeBin);
+  assert.notEqual(result.status, 0);
+  assert.equal(readFileSync(join(context.dst, "hub", "SKILL.md"), "utf8"), "original hub\n");
+  assert.equal(readFileSync(manifest, "utf8"), before);
+});
+
+posixTest("a final activation failure restores the previous skill set (179)", (t) => {
+  const context = fixture({ "hub/SKILL.md": "original hub\n" });
+  t.after(() => rmSync(context.root, { recursive: true, force: true }));
+  assert.equal(register(context).status, 0, "initial registration succeeds");
+  writeFileSync(join(context.src, "hub", "SKILL.md"), "new hub\n");
+  // A directory at the manifest path makes the final rename fail.
+  rmSync(join(context.dst, ".android-mcp-manifest"), { force: true });
+  mkdirSync(join(context.dst, ".android-mcp-manifest"));
+
+  const result = register(context);
+  assert.notEqual(result.status, 0, "activation failure must be reported");
+  assert.equal(readFileSync(join(context.dst, "hub", "SKILL.md"), "utf8"), "original hub\n");
+});
+
 posixTest("the no-rsync fallback also refuses to claim success when copying fails", (t) => {
   const context = fixture({
     "hub/SKILL.md": "hub\n",
