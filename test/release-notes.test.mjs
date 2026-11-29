@@ -150,6 +150,37 @@ test("maxLength truncates whole items and reports omissions", () => {
   assert.match(renderReleaseNotes(report), /omittedItems=[1-9]/);
 });
 
+test("maxLength bounds fixes, breaking changes and unclassified items (178)", () => {
+  const commits = [
+    ...Array.from({ length: 4 }, (_, i) =>
+      commit({
+        sha: sha(String(i + 1)[0]),
+        subject: `fix(core): repair defect ${i + 1}`,
+        body: "Regression reproduced in tests.",
+      }),
+    ),
+    ...Array.from({ length: 3 }, (_, i) =>
+      commit({
+        sha: sha(String(i + 5)[0]),
+        subject: `Revert "feat(core): remove option ${i + 1}"`,
+        body: "Reverted after customer reports.",
+      }),
+    ),
+    ...Array.from({ length: 3 }, (_, i) =>
+      commit({ sha: sha(String(i + 8)[0]), subject: `tidy imports ${i + 1}` }),
+    ),
+  ];
+  const report = buildReleaseNotes({ ...baseInput, maxLength: 160 }, commits);
+  const rendered = renderReleaseNotes(report);
+  const userFacing = rendered.slice(
+    rendered.indexOf("## User-facing"),
+    rendered.indexOf("## Review checklist"),
+  );
+  assert.ok(userFacing.length <= 160, `user-facing draft is ${userFacing.length} chars`);
+  assert.equal(report.truncated, true);
+  assert.ok(report.omittedItems > 0);
+});
+
 test("locale list records translation debt instead of claiming translation", () => {
   const report = buildReleaseNotes(
     { ...baseInput, locales: ["en-US", "fr-FR"] },

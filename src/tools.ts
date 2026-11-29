@@ -436,7 +436,14 @@ export const ToolSchemas = {
       .array(z.string().min(2))
       .optional()
       .describe("Target locales; drafts are English only"),
-    maxLength: z.number().int().positive().optional().describe("Maximum user-facing draft length"),
+    maxLength: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .describe(
+        "Maximum rendered user-facing draft length; the engineering section and review checklist are excluded",
+      ),
   }),
   adbInput: z.object({
     deviceId: z.string().optional(),

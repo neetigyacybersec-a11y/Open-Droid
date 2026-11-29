@@ -181,20 +181,36 @@ function checklist(input: ReleaseNotesInput, report: ReleaseNotesReport): string
   return lines;
 }
 
-function limitAdditions(
-  items: NoteItem[],
+/** The user-facing draft: the sections renderReleaseNotes emits before the
+ * engineering section (engineering audience only) and review checklist. Those
+ * two are maintainer-only and deliberately outside maxLength. */
+function userFacingText(groups: NoteGroups): string {
+  return [
+    ...section("User-facing", groups.additions, true),
+    ...section("Fixes and known limitations", groups.fixes, true),
+    ...section("Breaking changes / migration", groups.breaking, true),
+    ...(groups.unclassified.length > 0
+      ? section("Needs maintainer review", groups.unclassified)
+      : []),
+  ].join("\n");
+}
+
+/** Drop whole items until the rendered user-facing draft fits maxLength. */
+function limitUserFacing(
+  groups: NoteGroups,
   maxLength: number | null,
-): [NoteItem[], boolean, number] {
-  if (maxLength === null) return [items, false, 0];
-  const kept: NoteItem[] = [];
-  let used = 0;
-  for (const item of items) {
-    const line = `- ${item.text} [${item.refs.join(", ")}]\n`.length;
-    if (used + line > maxLength) return [kept, true, items.length - kept.length];
-    kept.push(item);
-    used += line;
+): [NoteGroups, boolean, number] {
+  if (maxLength === null) return [groups, false, 0];
+  const kept: NoteGroups = { ...groups };
+  let omitted = 0;
+  // Maintainer-review and breaking items go first; user-facing additions last.
+  for (const key of ["unclassified", "breaking", "fixes", "additions"] as const) {
+    while (kept[key].length > 0 && userFacingText(kept).length > maxLength) {
+      kept[key] = kept[key].slice(0, -1);
+      omitted++;
+    }
   }
-  return [kept, false, 0];
+  return [kept, omitted > 0, omitted];
 }
 
 function groupKey(classification: CommitClassification): keyof NoteGroups {
@@ -234,10 +250,7 @@ export function buildReleaseNotes(
     groups[key].push(item);
   }
 
-  const [additions, truncated, omittedItems] = limitAdditions(
-    groups.additions,
-    input.maxLength ?? null,
-  );
+  const [bounded, truncated, omittedItems] = limitUserFacing(groups, input.maxLength ?? null);
   const report: ReleaseNotesReport = {
     status: "ok",
     range: `${input.baseRef}..${input.headRef ?? "HEAD"}`,
@@ -245,7 +258,7 @@ export function buildReleaseNotes(
     locales: localize(input.locales ?? ["en-US"]),
     maxLength: input.maxLength ?? null,
     commitCount: commits.length,
-    groups: { ...groups, additions },
+    groups: bounded,
     reviewChecklist: [],
     truncated,
     omittedItems,
