@@ -10,7 +10,7 @@
 Open-Droid is a self-contained toolkit that turns [OpenCode](https://opencode.ai) into a
 full Android product studio: a single combined **MCP server** wrapping the entire
 Android toolchain, a **vendored toolchain bootstrap** (fully offline after the first run),
-**31 curated skills** (Android/UI, senior UI/UX design, Superpowers SDE, reverse
+**32 curated skills** (Android/UI, senior UI/UX design, Superpowers SDE, reverse
 engineering, and an end-to-end `start-here` orchestrator), a **Material 3 Compose
 starter template**, and a **toolchain-only Docker image**.
 
@@ -24,7 +24,7 @@ No scattered MCP servers. No repeated downloads. No "works on my machine."
 - [Quick start — Docker (zero downloads)](#quick-start--docker-zero-downloads)
 - [Quick start — Clone + setup (automatic registration)](#quick-start--clone--setup-automatic-registration)
 - [What's included](#whats-included)
-- [Skills (31)](#skills-31)
+- [Skills (32)](#skills-32)
 - [MCP tools (79)](#mcp-tools-79)
 - [Create your first app](#create-your-first-app)
 - [Live visual output](#live-visual-output)
@@ -152,7 +152,7 @@ What `make setup` does automatically:
 2. Warms the Gradle cache once so later builds work with `--offline`.
 3. **Registers the MCP server globally** (`opencode mcp add android-mcp --global`), so it
    works from any working directory.
-4. **Installs all 31 skills globally** into `~/.config/opencode/skills/`, so they are
+4. **Installs all 32 skills globally** into `~/.config/opencode/skills/`, so they are
    discovered everywhere.
 5. Creates the project-level `.opencode/` config + skills symlink for repo-local use.
 
@@ -188,7 +188,7 @@ resolved path and which source won.
 
 ---
 
-## Skills (31)
+## Skills (32)
 
 **Orchestrator (1):** `start-here` — idea → discovery → design → spec → TDD → review → ship
 
@@ -200,11 +200,11 @@ resolved path and which source won.
 `usability-testing`, `design-critique`, `content-design-microcopy`
 
 
-**Superpowers SDE (13):** `brainstorming`, `dispatching-parallel-agents`,
-`executing-plans`, `finishing-a-development-branch`, `receiving-code-review`,
-`requesting-code-review`, `subagent-driven-development`, `systematic-debugging`,
-`test-driven-development`, `using-git-worktrees`, `verification-before-completion`,
-`writing-plans`, `writing-skills`
+**Superpowers SDE (14):** `brainstorming`, `dispatching-parallel-agents`,
+`executing-plans`, `finishing-a-development-branch`, `issue-to-green`,
+`receiving-code-review`, `requesting-code-review`, `subagent-driven-development`,
+`systematic-debugging`, `test-driven-development`, `using-git-worktrees`,
+`verification-before-completion`, `writing-plans`, `writing-skills`
 
 **Reverse engineering (2):** `reverse-engineer-anything`, `android-reverse-engineering`
 
