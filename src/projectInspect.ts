@@ -219,12 +219,13 @@ function moduleManifests(files: readonly string[], modulePath: string): string[]
 
 function buildModule(
   projectPath: string,
+  moduleDir: string,
   modulePath: string,
   files: readonly string[],
   input: ProjectInspectInput,
 ): ProjectModule {
-  const moduleText = readModuleText(projectPath, modulePath);
-  const sourcePath = modulePath === "." ? "build.gradle.kts" : `${modulePath}/build.gradle.kts`;
+  const moduleText = readModuleText(projectPath, moduleDir);
+  const sourcePath = moduleDir === "." ? "build.gradle.kts" : `${moduleDir}/build.gradle.kts`;
   const sdk: ModuleSdk = {
     compileSdk: sdkNumber(moduleText, "compileSdk"),
     minSdk: sdkNumber(moduleText, "minSdk"),
@@ -245,10 +246,10 @@ function buildModule(
     sourceSets:
       input.includeSourceSets === false
         ? {}
-        : detectSourceSets(projectPath, modulePath, moduleText, files),
+        : detectSourceSets(projectPath, moduleDir, moduleText, files),
     buildTypes: input.includeBuildVariants === false ? [] : buildTypeNames(moduleText),
     productFlavors: flavorNames(moduleText),
-    manifests: moduleManifests(files, modulePath),
+    manifests: moduleManifests(files, moduleDir),
     dependencies:
       input.includeDependencies === false
         ? { count: 0, items: [] }
@@ -303,12 +304,35 @@ function walkProjectFiles(
   return files;
 }
 
-function modulePathsFromSettings(settingsText: string | null): string[] {
+interface ModuleLocation {
+  /** Gradle project path without the leading colon, e.g. feature:detail. */
+  path: string;
+  /** Default project directory, e.g. feature/detail. */
+  dir: string;
+}
+
+function modulePathsFromSettings(settingsText: string | null): ModuleLocation[] {
   if (!settingsText) return [];
-  const includes = [...settingsText.matchAll(/include\s*\(([^)]*)\)/g)].flatMap((match) =>
-    [...match[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1].replace(/^:/, "")),
-  );
-  return [...new Set(includes)].sort();
+  const quoted = (text: string): string[] =>
+    [...text.matchAll(/["']([^"']+)["']/g)].map((match) => match[1]);
+  const includes = [
+    ...[...settingsText.matchAll(/include\s*\(([^)]*)\)/g)].flatMap((m) => quoted(m[1])),
+    ...[...settingsText.matchAll(/^\s*include\s+([^\r\n]+)/gm)].flatMap((m) => quoted(m[1])),
+  ];
+  return [...new Set(includes)]
+    .filter((value) => value.startsWith(":"))
+    .map((value) => {
+      const path = value.replace(/^:/, "");
+      return { path, dir: path.replace(/:/g, "/") };
+    })
+    .sort((a, b) => a.path.localeCompare(b.path));
+}
+
+function moduleLocations(settingsText: string | null, files: readonly string[]): ModuleLocation[] {
+  const included = modulePathsFromSettings(settingsText);
+  if (included.length > 0) return included;
+  const rootBuild = files.some((file) => file === "build.gradle" || file === "build.gradle.kts");
+  return settingsText !== null && rootBuild ? [{ path: ".", dir: "." }] : [];
 }
 
 function rootProjectErrors(
@@ -364,10 +388,17 @@ export function inspectProject(input: ProjectInspectInput): ProjectInspectReport
   const rootName = settingsText
     ? (quotedAfter(settingsText, /\brootProject\.name\b/) ?? basename(projectPath))
     : basename(projectPath);
-  const modules = modulePathsFromSettings(settingsText).map((modulePath) =>
-    buildModule(projectPath, modulePath, files, input),
-  );
   const unknowns: ProjectInspectReport["unknowns"] = [];
+  if (settingsText && /\bprojectDir\b/.test(settingsText))
+    unknowns.push({
+      field: "projectDir",
+      source: settingsFile,
+      reason:
+        "explicit projectDir mapping is not resolved; module files are read from the Gradle path",
+    });
+  const modules = moduleLocations(settingsText, files).map((location) =>
+    buildModule(projectPath, location.dir, location.path, files, input),
+  );
   for (const module of modules)
     for (const entry of module.sdk.unknowns)
       if (!unknowns.some((u) => u.field === entry.field && u.source === entry.source))

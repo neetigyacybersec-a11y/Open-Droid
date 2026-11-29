@@ -194,6 +194,62 @@ test("inspection is read-only and deterministic", () => {
   }
 });
 
+test("Groovy include statements and nested Gradle paths are discovered (180)", () => {
+  const root = fixture({
+    "settings.gradle": "rootProject.name = 'demo'\ninclude ':app', ':feature:detail'\n",
+    "build.gradle": 'plugins { id("com.android.application") apply false }\n',
+    "app/build.gradle": 'plugins { id("com.android.application") }\nandroid { compileSdk 35 }\n',
+    "feature/detail/build.gradle": 'plugins { id("com.android.library") }\nandroid { compileSdk 35 }\n',
+    "feature/detail/src/main/AndroidManifest.xml": "<manifest />",
+  });
+  try {
+    const report = inspectProject({ projectPath: root });
+    assert.equal(report.status, "ok", String(report.reason));
+    assert.deepEqual(report.modules.map((m) => m.path).sort(), ["app", "feature:detail"]);
+    const nested = report.modules.find((m) => m.path === "feature:detail");
+    assert.equal(nested.type, "android-library");
+    assert.ok(nested.manifests.some((m) => m.startsWith("feature/detail/")));
+    assert.ok(nested.sdk.sourcePath.startsWith("feature/detail/"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an unmapped projectDir is reported instead of reading the wrong path (180)", () => {
+  const root = fixture({
+    "settings.gradle.kts": 'rootProject.name = "demo"\ninclude(":app")\nproject(":app").projectDir = file("custom/app")\n',
+    "app/build.gradle.kts": 'plugins { id("com.android.application") }\n',
+  });
+  try {
+    const report = inspectProject({ projectPath: root });
+    assert.equal(report.status, "ok");
+    assert.deepEqual(report.modules.map((m) => m.path), ["app"]);
+    assert.ok(
+      report.unknowns.some(
+        (u) => u.field === "projectDir" && /unresolved|not resolved/i.test(u.reason),
+      ),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a root-only Gradle build reports the root module (180)", () => {
+  const root = fixture({
+    "settings.gradle.kts": 'rootProject.name = "solo"\n',
+    "build.gradle.kts": 'plugins { id("com.android.application") }\nandroid { compileSdk 35 }\n',
+  });
+  try {
+    const report = inspectProject({ projectPath: root });
+    assert.equal(report.status, "ok");
+    assert.deepEqual(report.modules.map((m) => m.path), ["."]);
+    assert.equal(report.modules[0].type, "android-application");
+    assert.equal(report.projectType, "android-application");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("missing project path is an explicit error", () => {
   const root = mkdtempSync(join(tmpdir(), "od-project-inspect-"));
   try {
