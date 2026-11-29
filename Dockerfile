@@ -14,13 +14,7 @@
 FROM eclipse-temurin:21-jdk AS toolchain
 SHELL ["/bin/bash", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive
-# GitHub-hosted runners have intermittently timed out on apt over plain HTTP.
-# Use TLS for the Ubuntu mirrors and let apt retry a transient failure.
-RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; do \
-        if [ -f "$f" ]; then sed -i 's|http://|https://|g' "$f"; fi; \
-    done \
-    && apt-get -o Acquire::Retries=3 update \
-    && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get install -y --no-install-recommends \
         wget unzip curl ca-certificates python3 python3-venv xz-utils unzip \
         libglu1-mesa libpulse0 libx11-6 libxcb1 libxcomposite1 libxcursor1 \
         libxdamage1 libxext6 libxfixes3 libxi6 libxrandr2 libxrender1 libxss1 \
