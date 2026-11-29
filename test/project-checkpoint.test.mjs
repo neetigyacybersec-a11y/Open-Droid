@@ -391,6 +391,42 @@ test("a corrupted checkpoint manifest is reported and changes nothing", async ()
   }
 });
 
+test("diff refuses to read a manifest-chosen root when projectPath is omitted (169)", async () => {
+  const root = project({ "a.txt": "a\n" });
+  const outside = mkdtempSync(join(tmpdir(), "od-ckpt-outside-"));
+  writeFileSync(join(outside, "secret.txt"), "outside\n");
+  const cpDir = join(checkpointsDir(), "evil-diff-root");
+  try {
+    mkdirSync(join(cpDir, "files"), { recursive: true });
+    writeFileSync(
+      join(cpDir, "checkpoint.json"),
+      JSON.stringify({
+        name: "evil-diff-root",
+        createdAt: new Date().toISOString(),
+        root: outside,
+        baseCommit: null,
+        excludeDirs: [],
+        omittedFiles: [],
+        files: [
+          {
+            path: "secret.txt",
+            sha256: createHash("sha256").update("outside\n").digest("hex"),
+            bytes: 8,
+            mode: 0o644,
+          },
+        ],
+      }),
+    );
+    const res = diffCheckpoint({ name: "evil-diff-root" });
+    assert.deepEqual(res.changes, []);
+    assert.match(String(res.error), /projectPath is required/);
+  } finally {
+    rmSync(cpDir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
 test("restore refuses a checkpoint path through a symlinked directory", async () => {
   const root = project({ "notes.txt": "CURRENT\n" });
   const outside = join(root, "..", "outside-symlink");

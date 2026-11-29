@@ -411,7 +411,10 @@ export const ToolSchemas = {
   projectCheckpoint: z.object({
     action: z.enum(["create", "list", "diff", "restore"]),
     name: z.string().min(1).optional().describe("Checkpoint name (default generated for create)"),
-    projectPath: z.string().optional().describe("Project root; defaults to cwd"),
+    projectPath: z
+      .string()
+      .optional()
+      .describe("Project root; required for diff and restore, defaults to cwd for create"),
     excludeDirs: z
       .array(z.string().min(1))
       .optional()

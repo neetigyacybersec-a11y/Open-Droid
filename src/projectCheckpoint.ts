@@ -327,7 +327,11 @@ export function diffCheckpoint(input: {
 }): DiffResult {
   const cp = readCheckpoint(input.name);
   if (!cp) return { name: input.name, changes: [], error: `checkpoint not found: ${input.name}` };
-  const root = input.projectPath?.trim() || cp.root;
+  // Same rule as restore: the caller names the project, not the manifest.
+  const requestedRoot = input.projectPath?.trim();
+  if (!requestedRoot)
+    return { name: cp.name, changes: [], error: "projectPath is required for diff" };
+  const root = resolve(requestedRoot);
   const excludeDirs = input.excludeDirs ?? cp.excludeDirs;
   const current = new Map<string, string>();
   for (const path of snapshotFiles(root, excludeDirs).included)
