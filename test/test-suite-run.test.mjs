@@ -98,6 +98,47 @@ test("failing suite reports exit codes, failure summary with test id and stack",
   }
 });
 
+test("standard AGP connected-test XML directory is parsed (173)", async () => {
+  const root = fixture({
+    ...UNIT_FIXTURE,
+    "app/src/androidTest/java/com/demo/UiTest.kt": "class UiTest\n",
+  });
+  try {
+    const { runner } = fakeRunner(() => {
+      const dir = join(root, "app", "build", "outputs", "androidTest-results", "connected");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "results.xml"), XML);
+      return { code: 0, stdout: "", stderr: "" };
+    });
+    const report = await runSuite({ projectPath: root, suite: "instrumented" }, runner);
+    const suite = report.suites.find((item) => item.name === "instrumented");
+    assert.ok(suite, "instrumented suite discovered");
+    assert.equal(suite.passed, 1);
+    assert.equal(suite.failed, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a byte-identical rewrite is still counted as a current-run result (173)", async () => {
+  const root = fixture(UNIT_FIXTURE);
+  try {
+    const dir = join(root, "app", "build", "test-results", "testDebugUnitTest");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "results.xml"), XML);
+    const { runner } = fakeRunner(() => {
+      writeFileSync(join(dir, "results.xml"), XML);
+      return { code: 0, stdout: "", stderr: "" };
+    });
+    const report = await runSuite({ projectPath: root, suite: "unit" }, runner);
+    assert.equal(report.suites[0].passed, 1);
+    assert.equal(report.suites[0].failed, 1);
+    assert.equal(report.unknown, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("pre-seeded XML is not counted as a fresh result", async () => {
   const root = fixture({
     ...UNIT_FIXTURE,

@@ -5,7 +5,7 @@
 // per-suite exit codes with bounded summaries that separate evidence from
 // interpretation.
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { run, type RunResult, type RunOptions } from "./services/process-runner.js";
 import { gradleArgv } from "./gradleExecutable.js";
@@ -123,7 +123,12 @@ function artifactDirsFor(projectPath: string, modulePath: string, suite: SuiteNa
       join(dir, "test-results", "testReleaseUnitTest"),
     ];
   if (suite === "instrumented")
-    return [join(dir, "outputs", "androidTest-results", "connectedDebugAndroidTest")];
+    return [
+      // AGP writes connected-test XML under connected/ (by device id); keep
+      // the old task-name directory as a fallback for existing projects.
+      join(dir, "outputs", "androidTest-results", "connected"),
+      join(dir, "outputs", "androidTest-results", "connectedDebugAndroidTest"),
+    ];
   if (suite === "coverage") return [join(dir, "reports", "coverage")];
   return [];
 }
@@ -230,34 +235,38 @@ function suiteSpecs(input: TestSuiteRunInput): {
   return { specs: [...byName.values()], missing };
 }
 
-// Content digests, not mtimes: CI filesystems can round mtime to whole seconds,
-// which makes a freshly written XML look older than the run that produced it.
-type XmlDigests = Map<string, string>;
-function xmlDigests(dirs: readonly string[]): XmlDigests {
-  const digests: XmlDigests = new Map();
-  for (const dir of dirs)
-    for (const file of walkFiles(dir))
-      if (/\.xml$/i.test(file))
-        digests.set(
-          file,
-          createHash("sha256")
-            .update(readText(file) ?? "")
-            .digest("hex"),
-        );
-  return digests;
+// File identity plus content digest: a rewrite of byte-identical XML is still
+// a current-run result, while an untouched stale report keeps its signature.
+type XmlSignatures = Map<string, string>;
+function xmlSignature(file: string): string | null {
+  try {
+    const stat = statSync(file);
+    const digest = createHash("sha256")
+      .update(readText(file) ?? "")
+      .digest("hex");
+    return `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${digest}`;
+  } catch {
+    return null;
+  }
 }
-function scanXmls(dirs: readonly string[], before: XmlDigests): string[] {
+function xmlDigests(dirs: readonly string[]): XmlSignatures {
+  const signatures: XmlSignatures = new Map();
+  for (const dir of dirs)
+    for (const file of walkFiles(dir)) {
+      if (!/\.xml$/i.test(file)) continue;
+      const signature = xmlSignature(file);
+      if (signature !== null) signatures.set(file, signature);
+    }
+  return signatures;
+}
+function scanXmls(dirs: readonly string[], before: XmlSignatures): string[] {
   const out: string[] = [];
   for (const dir of dirs)
     out.push(
       ...walkFiles(dir).filter((f) => {
         if (!/\.xml$/i.test(f)) return false;
-        return (
-          before.get(f) !==
-          createHash("sha256")
-            .update(readText(f) ?? "")
-            .digest("hex")
-        );
+        const signature = xmlSignature(f);
+        return signature !== null && before.get(f) !== signature;
       }),
     );
   return out.sort().slice(0, MAX_XMLS);
