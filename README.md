@@ -1,7 +1,7 @@
 # Open-Droid
 
 [![CI](https://github.com/neetigyacybersec-a11y/Open-Droid/actions/workflows/ci.yml/badge.svg)](https://github.com/neetigyacybersec-a11y/Open-Droid/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](package.json)
 [![OpenCode](https://img.shields.io/badge/OpenCode-MCP-blue)](https://opencode.ai)
 
@@ -564,4 +564,4 @@ that approval mandatory. Policy, risk table and limitations:
 
 ## License
 
-MIT — see `LICENSE`.
+GPL-3.0-only — see `LICENSE`.
