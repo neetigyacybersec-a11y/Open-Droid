@@ -346,6 +346,87 @@ exit 0
   }
 });
 
+async function withAdbScript(script, body) {
+  const work = mkdtempSync(path.join(tmpdir(), "wm-partial-"));
+  const bin = path.join(work, "bin");
+  mkdirSync(bin, { recursive: true });
+  const adb = path.join(bin, "adb");
+  writeFileSync(adb, script);
+  chmodSync(adb, 0o755);
+  const state = path.join(work, "state.txt");
+  writeFileSync(state, "");
+  const previous = { PATH: process.env.PATH, STATE: process.env.STATE };
+  process.env.PATH = `${bin}:${process.env.PATH ?? ""}`;
+  process.env.STATE = state;
+  try {
+    await body();
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+posixTest("a failed density set rolls back the applied size and reports state (175)", async () => {
+  const script = String.raw`#!/bin/sh
+printf '%s\n' "$*" >> "$STATE.calls"
+if [ "$1" = "-s" ]; then shift 2; fi
+if [ "$1" = "shell" ] && [ "$2" = "wm" ]; then
+  shift 2
+  if [ "$1" = "size" ] && [ -n "$2" ] && [ "$2" != "reset" ]; then printf '%s' "$2" > "$STATE"; exit 0; fi
+  if [ "$1" = "size" ] && [ "$2" = "reset" ]; then : > "$STATE"; exit 0; fi
+  if [ "$1" = "density" ] && [ -n "$2" ]; then echo "density rejected" >&2; exit 1; fi
+  if [ "$1" = "size" ]; then printf 'Physical size: 1080x2400\n'; [ -s "$STATE" ] && printf 'Override size: %s\n' "$(cat "$STATE")"; exit 0; fi
+  if [ "$1" = "density" ]; then printf 'Physical density: 420\n'; exit 0; fi
+fi
+exit 0
+`;
+  await withAdbScript(script, async () => {
+    const result = await handleAdbWindowGeometry({
+      deviceId: "emulator-5554",
+      action: "set",
+      size: "1200x2600",
+      density: 500,
+    });
+    const text = result.content[0].text;
+    assert.equal(result.isError, true, text);
+    assert.match(text, /wm density failed/);
+    assert.match(text, /rollback=ok/);
+    assert.match(text, /overrideSize=none/);
+    assert.match(text, /overrideDensity=none/);
+    assert.match(readFileSync(`${process.env.STATE}.calls`, "utf8"), /wm size reset/);
+  });
+});
+
+posixTest("a failed density reset rolls back the applied size reset (175)", async () => {
+  const script = String.raw`#!/bin/sh
+printf '%s\n' "$*" >> "$STATE.calls"
+if [ "$1" = "-s" ]; then shift 2; fi
+if [ "$1" = "shell" ] && [ "$2" = "wm" ]; then
+  shift 2
+  if [ "$1" = "size" ] && [ "$2" = "reset" ]; then : > "$STATE"; exit 0; fi
+  if [ "$1" = "size" ] && [ -n "$2" ]; then printf '%s' "$2" > "$STATE"; exit 0; fi
+  if [ "$1" = "density" ] && [ "$2" = "reset" ]; then echo "density reset rejected" >&2; exit 1; fi
+  if [ "$1" = "size" ]; then printf 'Physical size: 1080x2400\n'; [ -s "$STATE" ] && printf 'Override size: %s\n' "$(cat "$STATE")"; exit 0; fi
+  if [ "$1" = "density" ]; then printf 'Physical density: 420\nOverride density: 500\n'; exit 0; fi
+fi
+exit 0
+`;
+  await withAdbScript(script, async () => {
+    writeFileSync(process.env.STATE, "1200x2600");
+    const result = await handleAdbWindowGeometry({ deviceId: "emulator-5554", action: "reset" });
+    const text = result.content[0].text;
+    assert.equal(result.isError, true, text);
+    assert.match(text, /wm reset failed/);
+    assert.match(text, /rollback=ok/);
+    assert.match(text, /overrideSize=1200x2600/);
+    assert.match(text, /overrideDensity=500/);
+    assert.match(readFileSync(`${process.env.STATE}.calls`, "utf8"), /wm size 1200x2600/);
+  });
+});
+
 posixTest("adb window geometry reports a failed wm command", async () => {
   const work = mkdtempSync(path.join(tmpdir(), "wm-fail-"));
   const bin = path.join(work, "bin");

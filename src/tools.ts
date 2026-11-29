@@ -1370,29 +1370,83 @@ async function runWmCommand(
   return run("adb", [...base, "shell", "wm", ...wmArgs], { timeout: 30_000 });
 }
 
+type WmKey = "size" | "density";
+interface GeometryAttempt {
+  error: string | null;
+  applied: WmKey[];
+}
+
 async function applyWindowGeometry(
   base: string[],
   args: z.infer<typeof ToolSchemas.adbWindowGeometry>,
-): Promise<string | null> {
+): Promise<GeometryAttempt> {
+  const applied: WmKey[] = [];
   if (args.size) {
     const result = await runWmCommand(base, ["size", args.size]);
     if (result.code !== 0)
-      return `status=error\naction=set\nreason=wm size failed (exit ${result.code}): ${result.stderr.trim() || result.stdout.trim()}`;
+      return {
+        error: `status=error\naction=set\nreason=wm size failed (exit ${result.code}): ${result.stderr.trim() || result.stdout.trim()}`,
+        applied,
+      };
+    applied.push("size");
   }
   if (args.density !== undefined) {
     const result = await runWmCommand(base, ["density", String(args.density)]);
     if (result.code !== 0)
-      return `status=error\naction=set\nreason=wm density failed (exit ${result.code}): ${result.stderr.trim() || result.stdout.trim()}`;
+      return {
+        error: `status=error\naction=set\nreason=wm density failed (exit ${result.code}): ${result.stderr.trim() || result.stdout.trim()}`,
+        applied,
+      };
+    applied.push("density");
   }
-  return null;
+  return { error: null, applied };
 }
 
-async function resetWindowGeometry(base: string[]): Promise<string | null> {
+async function resetWindowGeometry(base: string[]): Promise<GeometryAttempt> {
   const sizeReset = await runWmCommand(base, ["size", "reset"]);
   const densityReset = await runWmCommand(base, ["density", "reset"]);
-  if (sizeReset.code !== 0 || densityReset.code !== 0)
-    return `status=error\naction=reset\nreason=wm reset failed: ${sizeReset.stderr.trim() || densityReset.stderr.trim()}`;
-  return null;
+  const applied: WmKey[] = [];
+  if (sizeReset.code === 0) applied.push("size");
+  if (densityReset.code === 0) applied.push("density");
+  return {
+    error:
+      sizeReset.code !== 0 || densityReset.code !== 0
+        ? `status=error\naction=reset\nreason=wm reset failed: ${sizeReset.stderr.trim() || densityReset.stderr.trim()}`
+        : null,
+    applied,
+  };
+}
+
+async function readWmGeometry(
+  base: string[],
+): Promise<{ size: WmGeometry; density: WmGeometry } | null> {
+  const size = await runWmCommand(base, ["size"]);
+  const density = await runWmCommand(base, ["density"]);
+  if (size.code !== 0 || density.code !== 0) return null;
+  return { size: parseWmSize(size.stdout), density: parseWmDensity(density.stdout) };
+}
+
+async function restoreOverride(base: string[], key: WmKey, value: string | null): Promise<boolean> {
+  const result = await runWmCommand(base, value === null ? [key, "reset"] : [key, value]);
+  return result.code === 0;
+}
+
+/** A multi-step change captures the pre-state so a partial failure can be undone. */
+async function changeWindowGeometry(
+  base: string[],
+  args: z.infer<typeof ToolSchemas.adbWindowGeometry>,
+  action: string,
+): Promise<{ error: string | null; rollback: boolean | null }> {
+  const multiStep =
+    action === "reset" || (action === "set" && Boolean(args.size) && args.density !== undefined);
+  const before = multiStep ? await readWmGeometry(base) : null;
+  const attempt =
+    action === "set" ? await applyWindowGeometry(base, args) : await resetWindowGeometry(base);
+  if (!attempt.error || !before) return { error: attempt.error, rollback: null };
+  let rollback = true;
+  for (const key of attempt.applied)
+    if (!(await restoreOverride(base, key, before[key].override))) rollback = false;
+  return { error: attempt.error, rollback };
 }
 
 function valueOrUnknown(value: string | null): string {
@@ -1434,13 +1488,10 @@ export async function handleAdbWindowGeometry(
   const fail = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
   const action = args.action ?? "get";
 
-  if (action === "set") {
-    const error = await applyWindowGeometry(base, args);
-    if (error) return fail(error);
-  } else if (action === "reset") {
-    const error = await resetWindowGeometry(base);
-    if (error) return fail(error);
-  }
+  const { error: mutationError, rollback } =
+    action === "get"
+      ? { error: null, rollback: null }
+      : await changeWindowGeometry(base, args, action);
 
   const sizeResult = await runWmCommand(base, ["size"]);
   const densityResult = await runWmCommand(base, ["density"]);
@@ -1451,15 +1502,7 @@ export async function handleAdbWindowGeometry(
 
   const observedSize = parseWmSize(sizeResult.stdout);
   const observedDensity = parseWmDensity(densityResult.stdout);
-  let verificationError: string | null = null;
-  if (action === "set") verificationError = verifySetGeometry(args, observedSize, observedDensity);
-  else if (action === "reset")
-    verificationError = verifyResetGeometry(observedSize, observedDensity);
-  if (verificationError) return fail(verificationError);
-
-  const lines = [
-    `status=${statusForAction(action)}`,
-    `action=${action}`,
+  const stateLines = [
     `physicalSize=${valueOrUnknown(observedSize.physical)}`,
     `overrideSize=${noneOrValue(observedSize.override)}`,
     `physicalDensity=${valueOrUnknown(observedDensity.physical)}`,
@@ -1467,6 +1510,21 @@ export async function handleAdbWindowGeometry(
     `rawSize=${JSON.stringify(sizeResult.stdout.trim())}`,
     `rawDensity=${JSON.stringify(densityResult.stdout.trim())}`,
   ];
+  if (mutationError)
+    return fail(
+      [
+        mutationError,
+        `rollback=${rollback === null ? "not-needed" : rollback ? "ok" : "failed"}`,
+        ...stateLines,
+      ].join("\n"),
+    );
+  let verificationError: string | null = null;
+  if (action === "set") verificationError = verifySetGeometry(args, observedSize, observedDensity);
+  else if (action === "reset")
+    verificationError = verifyResetGeometry(observedSize, observedDensity);
+  if (verificationError) return fail([verificationError, ...stateLines].join("\n"));
+
+  const lines = [`status=${statusForAction(action)}`, `action=${action}`, ...stateLines];
   return { content: [{ type: "text" as const, text: lines.join("\n") }], isError: false };
 }
 
