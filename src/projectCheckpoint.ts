@@ -195,6 +195,10 @@ function symlinkInPath(root: string, target: string): string | null {
  */
 function safeCheckpointPath(root: string, path: string): boolean {
   if (!path || isAbsolute(path)) return false;
+  // Reject Windows drive and UNC shapes on every platform: a manifest written
+  // on Windows must not create odd names elsewhere, and this keeps the check
+  // identical across platforms.
+  if (/^[A-Za-z]:[\\/]/.test(path) || path.startsWith("\\\\")) return false;
   const target = resolve(root, path);
   const rel = relative(root, target);
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel) || rel.split(sep).includes(".."))

@@ -2,7 +2,7 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -329,6 +329,64 @@ test("dry-run previews file contents instead of returning them whole", async () 
     assert.ok(from.length < body.length, "dry-run must not echo the whole file");
     assert.ok(from.startsWith("x".repeat(200)));
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("restore rejects absolute, Windows drive and UNC manifest paths (issue 169)", async () => {
+  const root = project({ "a.txt": "a\n" });
+  const sha = createHash("sha256").update("a\n").digest("hex");
+  const shapes = [
+    join(root, "abs.txt"),
+    "C:\\outside.txt",
+    "\\\\server\\share\\outside.txt",
+  ];
+  try {
+    for (const [index, shape] of shapes.entries()) {
+      const name = `evil-shape-${index}`;
+      const cpDir = join(checkpointsDir(), name);
+      mkdirSync(join(cpDir, "files"), { recursive: true });
+      writeFileSync(
+        join(cpDir, "checkpoint.json"),
+        JSON.stringify({
+          name,
+          createdAt: new Date().toISOString(),
+          root,
+          baseCommit: null,
+          excludeDirs: [],
+          omittedFiles: [],
+          files: [{ path: shape, sha256: sha, bytes: 2, mode: 0o644 }],
+        }),
+      );
+      try {
+        const res = restoreCheckpoint({ name, projectPath: root, confirm: true });
+        assert.equal(res.restored, 0, `${shape} must be rejected`);
+        assert.match(String(res.error), /unsafe checkpoint paths/);
+      } finally {
+        rmSync(cpDir, { recursive: true, force: true });
+      }
+    }
+    assert.equal(existsSync(join(root, "abs.txt")), false);
+    assert.deepEqual(readdirSync(root).sort(), [".git", "a.txt"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a corrupted checkpoint manifest is reported and changes nothing", async () => {
+  const root = project({ "a.txt": "a\n" });
+  const cpDir = join(checkpointsDir(), "corrupt");
+  try {
+    mkdirSync(join(cpDir, "files"), { recursive: true });
+    writeFileSync(join(cpDir, "checkpoint.json"), "{not json");
+    writeFileSync(join(cpDir, "files", "a.txt"), "old\n");
+    writeFileSync(join(root, "a.txt"), "current\n");
+    const res = restoreCheckpoint({ name: "corrupt", projectPath: root, confirm: true });
+    assert.equal(res.restored, 0);
+    assert.match(String(res.error), /checkpoint not found/);
+    assert.equal(readFileSync(join(root, "a.txt"), "utf8"), "current\n");
+  } finally {
+    rmSync(cpDir, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
   }
 });
