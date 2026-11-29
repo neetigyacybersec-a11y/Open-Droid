@@ -130,8 +130,22 @@ export function collectDoctor({
     capabilities,
     registeredTools: registered,
     runnableTools: registered.filter((name) => {
-      const mapping = { adb_install: "adb", gradle_task: "gradle", apk_info: "aapt2", apk_decompile: "jadx", compose_preview_render: "compose-preview", android_skills_search: "android", frida_ps: "frida", net_capture: "mitmdump", maestro_run: "maestro" };
-      return mapping[name] ? capabilities.some((c) => c.id === mapping[name] && c.status === "ok") : false;
+      // Tools with no mapped capability need no external binary, so they run.
+      // shortcut: only families with a probe are mapped; add a row when a new
+      // tool depends on a binary that doctor already probes.
+      const mapping = [
+        ["adb_", "adb"],
+        ["gradle_", "gradle"],
+        ["frida_", "frida"],
+        ["apk_info", "aapt2"],
+        ["apk_decompile", "jadx"],
+        ["compose_preview_render", "compose_preview"],
+        ["android_skills_search", "android_cli"],
+        ["net_capture", "mitmdump"],
+        ["maestro_run", "maestro"],
+      ];
+      const row = mapping.find(([prefix]) => name.startsWith(prefix));
+      return !row || capabilities.some((c) => c.id === row[1] && c.status === "ok");
     }),
     device,
     registration: registrationStatus(repo, env, platform),

@@ -405,11 +405,18 @@ export async function runSuite(
   const { selected, missing } = selectedSpecs(input);
   const suites: SuiteRunResult[] = [];
   const commands: string[] = [];
-  for (const spec of selected) {
+  for (let index = 0; index < selected.length; index++) {
+    const spec = selected[index];
     const { suite, command } = await executeSuite(input, spec, runner);
     suites.push(suite);
     commands.push(command);
-    if (input.continueOnFailure === false && suite.exitCode !== 0) break;
+    if (input.continueOnFailure === false && suite.exitCode !== 0) {
+      // The report still names every selected suite; the ones we never ran are
+      // skipped, not silently absent.
+      for (const rest of selected.slice(index + 1))
+        suites.push(skippedSuite(rest.name, "stopped after earlier failure"));
+      break;
+    }
   }
   for (const { name, reason } of missing) suites.push(skippedSuite(name, reason));
   const anyFailed = suites.some((suite) => suite.status === "ran" && suite.exitCode !== 0);

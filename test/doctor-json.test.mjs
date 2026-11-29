@@ -69,14 +69,16 @@ test("doctor JSON validates against the committed schema", () => {
 test("doctor lists every catalogue tool instead of a fixed ten (audit 9)", () => {
   const root = join(work, "doctor-catalogue");
   mkdirSync(join(root, "docs"), { recursive: true });
-  const names = ["android_test_plan", "privacy_scan", "apk_serve", "tool_catalog"];
+  const names = ["android_test_plan", "privacy_scan", "adb_battery", "tool_catalog"];
   writeFileSync(
     join(root, "docs", "tool-catalogue.md"),
     names.map((name) => `| \`${name}\` | \`read-only\` | \`read-only\` | none | yes | \`mcp\` |`).join("\n"),
   );
   const report = collectDoctor({ root, platform: "linux", lookup: () => null });
   assert.deepEqual(report.registeredTools, names);
-  assert.match(formatDoctor(report), /registered tools: 4; runnable: 0/);
+  // Host-only tools run without a binary; adb_battery needs the missing adb.
+  assert.deepEqual(report.runnableTools, ["android_test_plan", "privacy_scan", "tool_catalog"]);
+  assert.match(formatDoctor(report), /registered tools: 4; runnable: 3/);
 });
 
 // ISSUE-183: on Windows, URL.pathname starts with /C:/..., which the path

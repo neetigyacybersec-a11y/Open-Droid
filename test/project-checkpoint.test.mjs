@@ -2,7 +2,7 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -299,6 +299,47 @@ test("restore refuses checkpoint file paths that leave the target project (audit
     rmSync(cpDir, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
     rmSync(outside, { force: true });
+  }
+});
+
+test("restore refuses a checkpoint path through a symlinked directory", async () => {
+  const root = project({ "notes.txt": "CURRENT\n" });
+  const outside = join(root, "..", "outside-symlink");
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(outside, "notes.txt"), "CURRENT\n");
+  symlinkSync(outside, join(root, "link"));
+  const cpDir = join(checkpointsDir(), "evil-symlink");
+  const old = "OLD\n";
+  try {
+    mkdirSync(join(cpDir, "files", "link"), { recursive: true });
+    writeFileSync(join(cpDir, "files", "link", "notes.txt"), old);
+    writeFileSync(
+      join(cpDir, "checkpoint.json"),
+      JSON.stringify({
+        name: "evil-symlink",
+        createdAt: new Date().toISOString(),
+        root,
+        baseCommit: null,
+        excludeDirs: [],
+        omittedFiles: [],
+        files: [
+          {
+            path: "link/notes.txt",
+            sha256: createHash("sha256").update(old).digest("hex"),
+            bytes: old.length,
+            mode: 0o644,
+          },
+        ],
+      }),
+    );
+    const result = restoreCheckpoint({ name: "evil-symlink", projectPath: root, confirm: true });
+    assert.equal(result.restored, 0);
+    assert.match(String(result.error), /symlink/i);
+    assert.equal(readFileSync(join(outside, "notes.txt"), "utf8"), "CURRENT\n");
+  } finally {
+    rmSync(cpDir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
   }
 });
 

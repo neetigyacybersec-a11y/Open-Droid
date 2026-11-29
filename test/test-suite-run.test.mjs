@@ -317,7 +317,10 @@ test("continueOnFailure=false stops after the first failed suite (audit 5)", asy
       runner,
     );
     assert.equal(report.status, "failed");
-    assert.deepEqual(report.suites.map((suite) => suite.name), ["unit"]);
+    assert.deepEqual(report.suites.map((suite) => suite.name), ["unit", "instrumented"]);
+    const stopped = report.suites[1];
+    assert.equal(stopped.status, "skipped");
+    assert.match(String(stopped.reason), /stopped after earlier failure/);
     assert.equal(calls.length, 1, "later suites must not run after a failure");
   } finally {
     rmSync(root, { recursive: true, force: true });

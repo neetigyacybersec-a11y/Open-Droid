@@ -11,6 +11,7 @@ import {
   rmSync,
   writeFileSync,
   chmodSync,
+  lstatSync,
   statSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -171,11 +172,33 @@ function cpDirFor(name: string): string {
   return join(checkpointsDir(), name);
 }
 
-/** A checkpoint file path must name a file inside the restore target. */
+/** First symlinked component of a path inside root, or null when safe. */
+function symlinkInPath(root: string, target: string): string | null {
+  let current = root;
+  for (const part of relative(root, target).split(sep).filter(Boolean)) {
+    current = join(current, part);
+    try {
+      if (lstatSync(current).isSymbolicLink()) return current;
+    } catch (error) {
+      // Missing components will be created; deeper symlinks cannot exist yet.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return current;
+      break;
+    }
+  }
+  return null;
+}
+
+/**
+ * A checkpoint file path must name a file inside the restore target and must
+ * not reach it through a symlink, which would redirect the copy elsewhere.
+ */
 function safeCheckpointPath(root: string, path: string): boolean {
   if (!path || isAbsolute(path)) return false;
-  const rel = relative(root, resolve(root, path));
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) && !rel.split(sep).includes("..");
+  const target = resolve(root, path);
+  const rel = relative(root, target);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel) || rel.split(sep).includes(".."))
+    return false;
+  return symlinkInPath(root, target) === null;
 }
 
 function checkpointName(inputName?: string): string {
@@ -364,7 +387,7 @@ export function restoreCheckpoint(input: {
       name: cp.name,
       restored: 0,
       changes: [],
-      error: `unsafe checkpoint paths: ${unsafe.join(", ")}`,
+      error: `unsafe checkpoint paths (symlink or outside project): ${unsafe.join(", ")}`,
     };
   }
   const excludeDirs = input.excludeDirs ?? cp.excludeDirs;
