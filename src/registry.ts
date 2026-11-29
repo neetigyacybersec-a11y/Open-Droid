@@ -647,7 +647,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = Object.freeze([
     source: "project",
     sideEffects: ["host-read", "host-write"],
     preconditions: [WORKSPACE_ROOT],
-    paths: [path("projectPath", "read")],
+    paths: [path("projectPath", "write")],
     tests: [SMOKE, "test/project-checkpoint.test.mjs"],
     verification: "npm test — smoke registration and project-checkpoint tests",
     alternative: "Manual git stash or file copies",

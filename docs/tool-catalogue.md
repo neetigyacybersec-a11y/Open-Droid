@@ -1143,7 +1143,7 @@ Create, list, diff and restore named project checkpoints: Git-native snapshots i
 - Policy key: `host.file.write`
 - Preconditions: ANDROID_MCP_WORKSPACE covers the project, APK or output path used
 - Side effects: `host-read`, `host-write`
-- Path arguments: `projectPath` (read)
+- Path arguments: `projectPath` (write)
 - Safer alternative: Manual git stash or file copies
 - Default timeout: 120000 ms
 - Output limit: 24000 bytes

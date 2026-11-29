@@ -302,6 +302,37 @@ test("restore refuses checkpoint file paths that leave the target project (audit
   }
 });
 
+test("restore refuses a snapshot copy that does not match the manifest hash", async () => {
+  const root = project({ "a.txt": "original\n" });
+  try {
+    const cp = await createCheckpoint({ projectPath: root, name: "tampered-copy" });
+    writeFileSync(join(checkpointsDir(), cp.name, "files", "a.txt"), "EVIL\n");
+    writeFileSync(join(root, "a.txt"), "changed\n");
+    const res = restoreCheckpoint({ name: cp.name, projectPath: root, confirm: true });
+    assert.equal(res.restored, 0);
+    assert.deepEqual(res.failed, ["a.txt"]);
+    assert.match(String(res.error), /hash mismatch/);
+    assert.equal(readFileSync(join(root, "a.txt"), "utf8"), "changed\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("dry-run previews file contents instead of returning them whole", async () => {
+  const body = "x".repeat(2000);
+  const root = project({ "big.txt": body });
+  try {
+    const cp = await createCheckpoint({ projectPath: root, name: "preview" });
+    writeFileSync(join(root, "big.txt"), "changed\n");
+    const dry = restoreCheckpoint({ name: cp.name, projectPath: root, dryRun: true });
+    const from = String(dry.changes[0].from);
+    assert.ok(from.length < body.length, "dry-run must not echo the whole file");
+    assert.ok(from.startsWith("x".repeat(200)));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("restore refuses a checkpoint path through a symlinked directory", async () => {
   const root = project({ "notes.txt": "CURRENT\n" });
   const outside = join(root, "..", "outside-symlink");
@@ -347,6 +378,7 @@ test("registry registers android_project_checkpoint with destructive review-clas
   const entry = TOOL_REGISTRY.find((t) => t.name === "android_project_checkpoint");
   assert.ok(entry, "android_project_checkpoint is registered");
   assert.equal(entry.risk, "destructive");
+  assert.deepEqual(entry.paths, [{ field: "projectPath", operation: "write" }]);
   assert.equal(entry.approval, "expert");
   assert.equal(entry.unattended, false);
   assert.ok(entry.tests.includes("test/project-checkpoint.test.mjs"));

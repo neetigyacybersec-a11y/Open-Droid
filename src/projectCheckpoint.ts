@@ -84,6 +84,7 @@ const SENSITIVE_FILE_RE =
 const MAX_SNAPSHOT_FILES = 2000;
 const MAX_EXCLUDE = 32;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_PREVIEW = 200;
 const CHECKPOINT_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 function isValidCheckpointName(name: string): boolean {
   return CHECKPOINT_NAME_RE.test(name);
@@ -347,6 +348,11 @@ function readFromCp(cpDir: string, file: CheckpointFile): string {
   }
 }
 
+/** Bound dry-run output: a diff preview, not the whole file (issue 169). */
+function preview(text: string): string {
+  return text.length > MAX_PREVIEW ? `${text.slice(0, MAX_PREVIEW)}…` : text;
+}
+
 /**
  * Restore a checkpoint: dry-run by default and always shows exact changes;
  * real restore requires `confirm: true`. Only files that are in the manifest
@@ -400,7 +406,7 @@ export function restoreCheckpoint(input: {
       changes.push({
         path: file.path,
         change: "restore",
-        from: readFromCp(cpDirFor(cp.name), file),
+        from: preview(readFromCp(cpDirFor(cp.name), file)),
       });
     }
   }
@@ -414,7 +420,7 @@ export function restoreCheckpoint(input: {
     restored: applied.restored,
     changes,
     ...(applied.failed.length > 0
-      ? { failed: applied.failed, error: `missing snapshot copy for: ${applied.failed.join(", ")}` }
+      ? { failed: applied.failed, error: `failed to restore: ${applied.reasons.join(", ")}` }
       : {}),
   };
 }
@@ -423,30 +429,41 @@ function applyRestores(
   cp: Checkpoint,
   root: string,
   changes: DiffChange[],
-): { restored: number; failed: string[] } {
+): { restored: number; failed: string[]; reasons: string[] } {
   let restored = 0;
   const failed: string[] = [];
+  const reasons: string[] = [];
   for (const change of changes) {
     const file = cp.files.find((f) => f.path === change.path);
-    if (
-      !file ||
-      !restoreOne(join(cpDirFor(cp.name), "files", change.path), join(root, change.path), file)
-    ) {
+    const reason = file
+      ? restoreOne(join(cpDirFor(cp.name), "files", change.path), join(root, change.path), file)
+      : "missing manifest entry";
+    if (reason) {
       failed.push(change.path);
+      reasons.push(`${change.path} (${reason})`);
       continue;
     }
     restored++;
   }
-  return { restored, failed };
+  return { restored, failed, reasons };
 }
 
-function restoreOne(src: string, dst: string, file: CheckpointFile): boolean {
+/** Copy one snapshot file; returns a failure reason, or null on success. */
+function restoreOne(src: string, dst: string, file: CheckpointFile): string | null {
+  try {
+    // The store is local mutable state: verify the copy before writing it over
+    // the project, so a tampered snapshot is refused (issue 169).
+    if (hashFile(src) !== file.sha256) return "hash mismatch";
+  } catch {
+    return "missing snapshot copy";
+  }
   mkdirSync(dirname(dst), { recursive: true });
   try {
     copyFileSync(src, dst);
-    if (file.mode) bestEffortChmod(dst, file.mode);
-    return true;
+    // Never apply setuid/setgid/sticky bits from a manifest.
+    if (file.mode) bestEffortChmod(dst, file.mode & 0o777);
+    return null;
   } catch {
-    return false;
+    return "copy failed";
   }
 }
