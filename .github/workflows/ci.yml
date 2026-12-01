@@ -119,12 +119,53 @@ jobs:
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           packages: "platforms;android-36 build-tools;36.0.0 platform-tools"
-      - name: Pin Gradle 8.11.1
+      - name: Resolve Gradle pin from versions.env
+        id: gradle-pin
         run: |
-          curl -fsSL https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$RUNNER_TEMP/gradle.zip"
-          echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/gradle-8.11.1/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          version="$(sed -n 's/^GRADLE_VERSION=//p' versions.env)"
+          digest="$(sed -n 's/^GRADLE_SHA256=//p' versions.env)"
+          test -n "$version"
+          test -n "$digest"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Cache Gradle distribution
+        id: gradle-dist
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle-dist/gradle-${{ steps.gradle-pin.outputs.version }}-bin.zip
+          key: gradle-dist-${{ runner.os }}-${{ steps.gradle-pin.outputs.version }}-${{ steps.gradle-pin.outputs.digest }}
+      - name: Cache Gradle dependencies
+        id: gradle-deps
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches
+          key: gradle-guh-${{ runner.os }}-${{ github.job }}-${{ steps.gradle-pin.outputs.version }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/*.versions.toml') }}
+      - name: Provision Gradle (digest-verified)
+        id: gradle-provision
+        run: |
+          set -euo pipefail
+          v="${{ steps.gradle-pin.outputs.version }}"
+          d="${{ steps.gradle-pin.outputs.digest }}"
+          dir="$HOME/.gradle-dist"
+          zip="$dir/gradle-$v-bin.zip"
+          mkdir -p "$dir"
+          if [ ! -f "$zip" ]; then
+            curl -fsSL "https://services.gradle.org/distributions/gradle-$v-bin.zip" -o "$zip"
+          fi
+          # Re-verify on every run: a restored cache entry must satisfy the
+          # digest pinned in versions.env — a cache hit never bypasses this.
+          echo "$d  $zip" | sha256sum -c -
+          unzip -q -o "$zip" -d "$dir"
+          echo "$dir/gradle-$v/bin" >> "$GITHUB_PATH"
+          if [ "${{ steps.gradle-dist.outputs.cache-hit }}" = true ]; then dist_label=hit; else dist_label=miss; fi
+          if [ "${{ steps.gradle-deps.outputs.cache-hit }}" = true ]; then deps_label=hit; else deps_label=miss; fi
+          {
+            echo "### Gradle $v (resolved from versions.env)"
+            echo "- sha256 \`$d\` (re-verified with sha256sum -c)"
+            echo "- distribution cache: $dist_label"
+            echo "- dependency cache: $deps_label"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build, unit-test, lint (${{ matrix.app-dir }})
         # Roborazzi verify: apps without goldens/Roborazzi ignore the property;
         # the template fails on pixel diff vs committed goldens (FR-B2 slice 2).
@@ -147,13 +188,54 @@ jobs:
           packages: "platforms;android-36 build-tools;36.0.0 platform-tools"
       # Runner images drift to newer Gradle releases (run 45463364723 used
       # 9.9.1, which cannot resolve the template's Kotlin 2.0.21 plugin).
-      # Pin the version vendored by versions.env so CI matches local builds.
-      - name: Pin Gradle 8.11.1
+      # Resolve the version vendored by versions.env so CI matches local builds.
+      - name: Resolve Gradle pin from versions.env
+        id: gradle-pin
         run: |
-          curl -fsSL https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$RUNNER_TEMP/gradle.zip"
-          echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/gradle-8.11.1/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          version="$(sed -n 's/^GRADLE_VERSION=//p' versions.env)"
+          digest="$(sed -n 's/^GRADLE_SHA256=//p' versions.env)"
+          test -n "$version"
+          test -n "$digest"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Cache Gradle distribution
+        id: gradle-dist
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle-dist/gradle-${{ steps.gradle-pin.outputs.version }}-bin.zip
+          key: gradle-dist-${{ runner.os }}-${{ steps.gradle-pin.outputs.version }}-${{ steps.gradle-pin.outputs.digest }}
+      - name: Cache Gradle dependencies
+        id: gradle-deps
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches
+          key: gradle-guh-${{ runner.os }}-${{ github.job }}-${{ steps.gradle-pin.outputs.version }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/*.versions.toml') }}
+      - name: Provision Gradle (digest-verified)
+        id: gradle-provision
+        run: |
+          set -euo pipefail
+          v="${{ steps.gradle-pin.outputs.version }}"
+          d="${{ steps.gradle-pin.outputs.digest }}"
+          dir="$HOME/.gradle-dist"
+          zip="$dir/gradle-$v-bin.zip"
+          mkdir -p "$dir"
+          if [ ! -f "$zip" ]; then
+            curl -fsSL "https://services.gradle.org/distributions/gradle-$v-bin.zip" -o "$zip"
+          fi
+          # Re-verify on every run: a restored cache entry must satisfy the
+          # digest pinned in versions.env — a cache hit never bypasses this.
+          echo "$d  $zip" | sha256sum -c -
+          unzip -q -o "$zip" -d "$dir"
+          echo "$dir/gradle-$v/bin" >> "$GITHUB_PATH"
+          if [ "${{ steps.gradle-dist.outputs.cache-hit }}" = true ]; then dist_label=hit; else dist_label=miss; fi
+          if [ "${{ steps.gradle-deps.outputs.cache-hit }}" = true ]; then deps_label=hit; else deps_label=miss; fi
+          {
+            echo "### Gradle $v (resolved from versions.env)"
+            echo "- sha256 \`$d\` (re-verified with sha256sum -c)"
+            echo "- distribution cache: $dist_label"
+            echo "- dependency cache: $deps_label"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       # Run 42685876691 root cause: the runner user lacks /dev/kvm group access,
       # so the emulator ran in software mode; the app under test then ANR'd
       # during its first post-install launch (odex generation, >30 s startup

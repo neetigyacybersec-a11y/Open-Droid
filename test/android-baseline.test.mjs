@@ -62,8 +62,17 @@ test("CI installs the same platform, build-tools and Gradle as versions.env", ()
     ),
     "CI SDK packages must match versions.env",
   );
-  assert.ok(ci.includes(`gradle-${GRADLE}-bin.zip`), `CI must pin Gradle ${GRADLE}`);
-  assert.ok(ci.includes(pin("GRADLE_SHA256")), "CI must verify the versions.env Gradle digest");
+  // ISSUE-156: CI must consume the canonical pin, not repeat it — a second
+  // literal would drift from versions.env the first time either changes.
+  assert.ok(
+    ci.includes("s/^GRADLE_VERSION=//p' versions.env"),
+    "CI must resolve Gradle from versions.env",
+  );
+  assert.ok(
+    ci.includes("s/^GRADLE_SHA256=//p' versions.env"),
+    "CI must resolve the Gradle digest from versions.env",
+  );
+  assert.ok(!/gradle-\d/.test(ci), "CI must not hardcode a Gradle distribution version");
   assert.ok(ci.includes("api-level: 36"), "instrumented job must run an API 36 emulator");
   assert.ok(
     ci.includes("Instrumented Compose test on API 36 emulator"),

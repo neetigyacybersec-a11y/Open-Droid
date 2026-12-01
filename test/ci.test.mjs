@@ -1,7 +1,7 @@
 // FR-B6 / ISSUE-22: CI must build and test every app the repo ships.
 // Pin contract: the android matrix job covers hello-app, the compose-starter
 // template and vuln-app with assembleDebug + testDebugUnitTest + lintDebug, and
-// an instrumented job runs connectedDebugAndroidTest on one API level (35).
+// an instrumented job runs connectedDebugAndroidTest on one API level (36).
 // (Screenshot/a11y + Maestro CI jobs are the FR-B2 layer-3 slice, later.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -209,4 +209,52 @@ test('CODEOWNERS protects dependency, build, wrapper and CI files (issue 107)', 
     assert.ok(owners.includes(pattern), `CODEOWNERS must cover ${pattern}`);
   }
   assert.match(owners, /@[A-Za-z0-9-]+/, 'CODEOWNERS must name a real owner');
+});
+
+// ISSUE-156: Android CI must consume the canonical Gradle pin from versions.env
+// (never a second literal), re-verify the pinned digest after every cache
+// restore, and cache with keys that invalidate when the Gradle version or any
+// dependency manifest changes — no restore-keys, so a stale or corrupt entry
+// can never be served.
+test('Android jobs resolve, verify and cache the pinned Gradle (issue 156)', () => {
+  const count = (re) => (ci.match(re) ?? []).length;
+
+  assert.ok(
+    count(/s\/\^GRADLE_VERSION=\/\/p' versions\.env/g) >= 2,
+    'both Android jobs must resolve GRADLE_VERSION from versions.env',
+  );
+  assert.ok(
+    count(/s\/\^GRADLE_SHA256=\/\/p' versions\.env/g) >= 2,
+    'both Android jobs must resolve the Gradle digest from versions.env',
+  );
+  assert.ok(!/gradle-\d/.test(ci), 'ci.yml must not hardcode a Gradle distribution version');
+
+  assert.ok(
+    count(/uses: actions\/cache@[0-9a-f]{40} # v\d+/g) >= 4,
+    'both jobs must cache the distribution and dependencies with SHA-pinned actions/cache',
+  );
+  assert.ok(
+    count(/sha256sum -c -/g) >= 2,
+    'the pinned digest must be re-verified after every cache restore',
+  );
+
+  assert.ok(
+    ci.includes(
+      'key: gradle-dist-${{ runner.os }}-${{ steps.gradle-pin.outputs.version }}-${{ steps.gradle-pin.outputs.digest }}',
+    ),
+    'distribution cache key must bind OS, Gradle version and pinned digest',
+  );
+  assert.ok(
+    ci.includes(
+      "key: gradle-guh-${{ runner.os }}-${{ github.job }}-${{ steps.gradle-pin.outputs.version }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties'",
+    ),
+    'dependency cache key must bind OS, job, Gradle version and dependency manifests',
+  );
+  assert.ok(!ci.includes('restore-keys'), 'stale cache entries must never be restored');
+
+  assert.ok(
+    count(/GITHUB_STEP_SUMMARY/g) >= 2,
+    'each Android job must report the resolved version and cache hit/miss to the job summary',
+  );
+  assert.ok(ci.includes('tee -a'), 'the report must reach both the job log and the summary');
 });
