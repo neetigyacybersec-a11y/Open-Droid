@@ -62,7 +62,7 @@ if [ -d "$SKILLS_SRC" ]; then
     for entry in ${moved[@]+"${moved[@]}"}; do
       name="${entry%%:*}"
       saved="${entry#*:}"
-      rm -rf "$SKILLS_DST/$name"
+      rm -rf "${SKILLS_DST:?}/$name"
       if [ -e "$backup/$saved" ]; then
         mv "$backup/$saved" "$SKILLS_DST/$name" || true
       fi

@@ -1,7 +1,11 @@
 # ISSUE-148: PowerShell-only bootstrap. Uses the pinned Node release so a
 # clean Windows machine needs no Git Bash, WSL2 or preinstalled Node.
 param(
-  [string]$Profile = 'core',
+  # Public CLI stays `-Profile` via alias; the parameter must not be named
+  # $Profile because that is a PowerShell automatic variable (PSScriptAnalyzer
+  # PSAvoidAssignmentToAutomaticVariable), and $PROFILE is never read here.
+  [Alias('Profile')]
+  [string]$ProfileName = 'core',
   [string]$Capabilities = '',
   [switch]$DryRun,
   [switch]$Yes,
@@ -37,7 +41,7 @@ if ($cmd -and [int]((& node --version) -replace '^v' -split '\.')[0] -ge [int]$P
   $NodeExe = Join-Path $NodeHome 'node.exe'
   $env:PATH = "$NodeHome;$env:PATH"
 }
-$NodeArgs = @((Join-Path $Root 'scripts/install.mjs'), '--profile', $Profile)
+$NodeArgs = @((Join-Path $Root 'scripts/install.mjs'), '--profile', $ProfileName)
 if ($Capabilities) { $NodeArgs += @('--capabilities', $Capabilities) }
 if ($DryRun) { $NodeArgs += '--dry-run' }
 if ($Yes) { $NodeArgs += '--yes' }

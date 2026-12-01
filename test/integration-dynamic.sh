@@ -12,7 +12,7 @@ cd "$ROOT"
 
 # Source vendored toolchain if present.
 if [ -f "$ROOT/.toolchain/env.sh" ]; then
-  # shellcheck disable=SC1091
+  # shellcheck disable=SC1091  # vendored toolchain file, absent on fresh checkouts
   source "$ROOT/.toolchain/env.sh"
 fi
 

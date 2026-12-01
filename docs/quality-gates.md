@@ -99,6 +99,31 @@ configuration:
 under Windows PowerShell without relying on `npm.ps1`. The Windows CI job runs
 the same checker scripts as Linux. There is no platform-specific exception.
 
+## Static-analysis severity policy (issue 157)
+
+The `static-analysis` and `codeql` jobs in `.github/workflows/ci.yml` enforce
+this policy; the `required` gate fails when either job fails.
+
+| Check | Scope | Severity policy |
+| --- | --- | --- |
+| `actionlint` | all checked-in workflow files | **any** finding fails (style included) |
+| `shellcheck` | every tracked `*.sh` | `--severity=warning`: warnings and errors fail; `note`-level findings pass |
+| `PSScriptAnalyzer` | every tracked `*.ps1` (fails loudly if the glob matches nothing) | `Error` and `Warning` fail; `Information`/`Parse` findings are reported but pass |
+| CodeQL | JavaScript/TypeScript, Java/Kotlin, GitHub Actions | findings are uploaded as code-scanning alerts (never silenced); see baseline below |
+
+- **CodeQL baseline:** existing open alerts are tracked in the repository's
+  security tab and are *not* auto-dismissed. New alerts surface on the pull
+  request that introduced them. The workflow does not run a severity gate over
+  SARIF output; alert triage is a human review step (issue 93), while the job
+  itself must succeed for `required` to pass — a broken or missing analysis can
+  never masquerade as green.
+- **Tool pins:** `actionlint`, `shellcheck` and `PSScriptAnalyzer` versions and
+  digests live in `versions.env`; CI resolves them at run time (same canonical
+  manifest pattern as Gradle, issue 156) and digest-verifies both binary
+  downloads.
+- **Suppressions:** a `shellcheck disable=` directive without an explanatory
+  comment fails `test/ci.test.mjs`.
+
 ## Limits
 
 - The baseline is legacy debt, not an endorsement. It must ratchet down as

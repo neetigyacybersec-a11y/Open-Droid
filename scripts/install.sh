@@ -3,7 +3,7 @@
 # host has none, then runs the same Node installer used on Windows.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-# shellcheck disable=SC1091
+# shellcheck disable=SC1091  # path resolved from $ROOT at runtime, not lint cwd
 source "$ROOT/versions.env"
 NODE_BIN="$(command -v node || true)"
 if [ -n "$NODE_BIN" ]; then

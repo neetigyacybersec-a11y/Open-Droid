@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # ISSUE-157: manual full-analysis entry point (CodeQL + static linters).
+  workflow_dispatch:
 
 # Issue 72 [security]: workflow-level least privilege; jobs never get write.
 permissions:
@@ -323,6 +325,94 @@ jobs:
       - name: Dependency, capability and MCP handler smoke
         run: docker run --rm --entrypoint bash open-droid:latest scripts/docker-smoke.sh
 
+  # ISSUE-157: CodeQL across the three maintained languages. One language per
+  # matrix leg so build-mode: none applies (no Gradle autobuild on CI). The
+  # job-level permissions block is this job's entire token: read the checkout,
+  # upload SARIF — nothing else, and no secrets, so fork PRs stay untrusted.
+  codeql:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, java-kotlin, actions]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          category: /language:${{ matrix.language }}
+
+  # ISSUE-157: workflow and script static analysis. Tool versions and digests
+  # resolve from versions.env (same canonical-manifest pattern as Gradle, #156);
+  # severity policy is documented in docs/quality-gates.md.
+  static-analysis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Resolve linter pins from versions.env
+        id: lint-pin
+        run: |
+          set -euo pipefail
+          al_v="$(sed -n 's/^ACTIONLINT_VERSION=//p' versions.env)"
+          al_sha="$(sed -n 's/^ACTIONLINT_SHA256=//p' versions.env)"
+          sc_v="$(sed -n 's/^SHELLCHECK_VERSION=//p' versions.env)"
+          sc_sha="$(sed -n 's/^SHELLCHECK_SHA256=//p' versions.env)"
+          pssa="$(sed -n 's/^PSSCRIPTANALYZER_VERSION=//p' versions.env)"
+          test -n "$al_v"
+          test -n "$al_sha"
+          test -n "$sc_v"
+          test -n "$sc_sha"
+          test -n "$pssa"
+          {
+            echo "actionlint_version=$al_v"
+            echo "actionlint_sha=$al_sha"
+            echo "shellcheck_version=$sc_v"
+            echo "shellcheck_sha=$sc_sha"
+            echo "pssa=$pssa"
+          } >> "$GITHUB_OUTPUT"
+      - name: Install actionlint and shellcheck (digest-verified)
+        run: |
+          set -euo pipefail
+          al_v="${{ steps.lint-pin.outputs.actionlint_version }}"
+          al_sha="${{ steps.lint-pin.outputs.actionlint_sha }}"
+          sc_v="${{ steps.lint-pin.outputs.shellcheck_version }}"
+          sc_sha="${{ steps.lint-pin.outputs.shellcheck_sha }}"
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${al_v}/actionlint_${al_v}_linux_amd64.tar.gz" -o "$RUNNER_TEMP/actionlint.tar.gz"
+          echo "$al_sha  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v${sc_v}/shellcheck-v${sc_v}.linux.x86_64.tar.gz" -o "$RUNNER_TEMP/shellcheck.tar.gz"
+          echo "$sc_sha  $RUNNER_TEMP/shellcheck.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/shellcheck.tar.gz" -C "$RUNNER_TEMP" "shellcheck-v${sc_v}/shellcheck"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/shellcheck-v${sc_v}" >> "$GITHUB_PATH"
+      - name: actionlint (checked-in workflows)
+        run: actionlint -color=false
+      - name: shellcheck (maintained scripts)
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(git ls-files -- '*.sh')
+          test "${#files[@]}" -gt 0
+          shellcheck --severity=warning "${files[@]}"
+      - name: PSScriptAnalyzer (PowerShell entry points)
+        shell: pwsh
+        env:
+          PSSA_VERSION: ${{ steps.lint-pin.outputs.pssa }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-Module PSScriptAnalyzer -RequiredVersion $env:PSSA_VERSION -Force -Scope CurrentUser -Repository PSGallery
+          $tracked = @(git ls-files -- '*.ps1' | Where-Object { $_ })
+          if ($tracked.Count -eq 0) { Write-Error 'no tracked PowerShell scripts found'; exit 1 }
+          $findings = @($tracked | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ })
+          $findings | Format-Table Line, Column, Severity, RuleName, Message -AutoSize | Out-String | Write-Host
+          $bad = @($findings | Where-Object { $_.Severity -in 'Error', 'Warning' })
+          if ($bad.Count -gt 0) { Write-Error "PSScriptAnalyzer: $($bad.Count) error/warning finding(s)"; exit 1 }
+
   # Stable aggregate required check for branch protection (#98). It runs for
   # every PR even when an upstream job fails, so a missing/non-green required
   # job cannot masquerade as success.
@@ -337,11 +427,14 @@ jobs:
       - android-instrumented
       - docker
       - dependency-review
+      - codeql
+      - static-analysis
     steps:
       - name: Verify every required job succeeded
         env:
           NEEDS: ${{ toJson(needs) }}
         run: |
+          # shellcheck disable=SC2016  # ${name} interpolation is JavaScript inside node -e
           node -e '
             const needs = JSON.parse(process.env.NEEDS);
             const bad = Object.entries(needs).filter(([, value]) => value.result !== "success");

@@ -6,10 +6,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const ci = readFileSync(path.join(REPO, '.github/workflows/ci.yml'), 'utf8');
+const versions = readFileSync(path.join(REPO, 'versions.env'), 'utf8');
 
 const matrixJob = ci.slice(ci.indexOf('android-matrix'));
 
@@ -257,4 +259,138 @@ test('Android jobs resolve, verify and cache the pinned Gradle (issue 156)', () 
     'each Android job must report the resolved version and cache hit/miss to the job summary',
   );
   assert.ok(ci.includes('tee -a'), 'the report must reach both the job log and the summary');
+});
+
+// ISSUE-157: CodeQL and the workflow/script linters must live in this
+// workflow so the stable required gate can observe them. Least-privilege
+// permissions, no secrets, pinned actions and tools via versions.env.
+
+test('CodeQL covers JS/TS, Java/Kotlin and Actions with least privilege (issue 157)', () => {
+  const start = ci.indexOf('  codeql:');
+  assert.ok(start >= 0, 'codeql job must exist');
+  const codeql = ci.slice(start, ci.indexOf('\n  static-analysis:'));
+
+  assert.ok(
+    codeql.includes('language: [javascript-typescript, java-kotlin, actions]'),
+    'all three required languages must be in the matrix',
+  );
+  assert.ok(codeql.includes('build-mode: none'), 'no-build mode must keep CI off Gradle autobuild');
+  assert.match(
+    codeql,
+    /uses: github\/codeql-action\/init@[0-9a-f]{40} # v\d+/,
+    'codeql-action init must be SHA-pinned per repository policy',
+  );
+  assert.match(
+    codeql,
+    /uses: github\/codeql-action\/analyze@[0-9a-f]{40} # v\d+/,
+    'codeql-action analyze must be SHA-pinned per repository policy',
+  );
+  assert.ok(codeql.includes('category: /language:'), 'matrix legs must upload distinct categories');
+
+  assert.match(codeql, /security-events: write/, 'uploading SARIF requires security-events: write');
+  assert.match(codeql, /contents: read/, 'contents must stay read-only');
+  for (const verb of ['contents: write', 'pull-requests: write', 'actions: write', 'packages: write']) {
+    assert.ok(!codeql.includes(verb), `codeql job must not grant ${verb}`);
+  }
+  assert.ok(!codeql.includes('secrets.'), 'codeql job must not reference secrets (fork PR safety)');
+
+  assert.match(ci, /branches: \[main\]/, 'push to main must trigger analysis');
+  assert.ok(ci.includes('pull_request:'), 'pull requests must trigger analysis');
+  assert.ok(ci.includes('workflow_dispatch:'), 'manual full analysis must be available');
+});
+
+test('static-analysis job pins and runs actionlint, shellcheck and PSScriptAnalyzer (issue 157)', () => {
+  const start = ci.indexOf('  static-analysis:');
+  assert.ok(start >= 0, 'static-analysis job must exist');
+  const stat = ci.slice(start, ci.indexOf('\n  required:'));
+
+  for (const name of [
+    'ACTIONLINT_VERSION',
+    'ACTIONLINT_SHA256',
+    'SHELLCHECK_VERSION',
+    'SHELLCHECK_SHA256',
+    'PSSCRIPTANALYZER_VERSION',
+  ]) {
+    assert.ok(
+      stat.includes(`s/^${name}=//p' versions.env`),
+      `${name} must be resolved from versions.env, not hardcoded`,
+    );
+  }
+  assert.ok(
+    (stat.match(/sha256sum -c -/g) ?? []).length >= 2,
+    'both binary downloads must be digest-verified',
+  );
+  assert.ok(!/download\/v\d/.test(stat.replace(/download\/v\$\{[^}]+\}/g, '')),
+    'download URLs must be built from resolved versions, not literals');
+  assert.ok(stat.includes('actionlint'), 'actionlint must validate the workflows');
+  assert.ok(
+    stat.includes('--severity=warning'),
+    'shellcheck must fail on warnings (documented severity policy)',
+  );
+  assert.ok(stat.includes('Invoke-ScriptAnalyzer'), 'PSScriptAnalyzer must analyze PowerShell');
+  assert.ok(
+    stat.includes('PSSA_VERSION') && stat.includes('RequiredVersion'),
+    'PSScriptAnalyzer must be version-pinned',
+  );
+  assert.ok(
+    /git ls-files[^\n]*\*\.ps1/.test(stat) && /exit 1/.test(stat),
+    'an empty PowerShell file set must fail loudly, not silently pass',
+  );
+  assert.ok(!stat.includes('secrets.'), 'static-analysis job must not reference secrets');
+});
+
+test('versions.env pins the static-analysis toolchain (issue 157)', () => {
+  for (const [name, pattern] of [
+    ['ACTIONLINT_VERSION', /^1\.\d+\.\d+$/m],
+    ['ACTIONLINT_SHA256', /^[0-9a-f]{64}$/m],
+    ['SHELLCHECK_VERSION', /^0\.\d+\.\d+$/m],
+    ['SHELLCHECK_SHA256', /^[0-9a-f]{64}$/m],
+    ['PSSCRIPTANALYZER_VERSION', /^\d+\.\d+\.\d+$/m],
+  ]) {
+    const match = versions.match(new RegExp(`^${name}=(.+)$`, 'm'));
+    assert.ok(match, `${name} missing from versions.env`);
+    assert.match(match[1], pattern, `${name} has an unexpected value`);
+  }
+});
+
+test('required gate needs every mandatory job including the security analyses (issues 98, 157)', () => {
+  const req = ci.slice(ci.indexOf('  required:'));
+  for (const job of [
+    'mcp',
+    'mcp-windows',
+    'android-matrix',
+    'android-instrumented',
+    'docker',
+    'dependency-review',
+    'codeql',
+    'static-analysis',
+  ]) {
+    assert.ok(req.includes(`      - ${job}`), `required must need ${job}`);
+  }
+});
+
+test('shellcheck suppressions carry an explanatory comment (issue 157)', () => {
+  const files = execFileSync('git', ['ls-files', '--', '*.sh'], {
+    cwd: REPO,
+    encoding: 'utf8',
+  })
+    .split('\n')
+    .filter(Boolean);
+  assert.ok(files.length > 0, 'repo must track shell scripts');
+  for (const file of files) {
+    const lines = readFileSync(path.join(REPO, file), 'utf8').split('\n');
+    lines.forEach((line, index) => {
+      if (!line.includes('shellcheck disable=')) return;
+      const directive = line.match(/shellcheck disable=SC\d+(?:\s*,\s*SC\d+)*/);
+      assert.ok(directive, `${file}:${index + 1} unparseable shellcheck directive`);
+      const rest = line.slice(line.indexOf(directive[0]) + directive[0].length);
+      const sameLineReason = /#\s*\S/.test(rest);
+      const previous = index > 0 ? lines[index - 1].trim() : '';
+      const previousReason = /^#\s+\S{4,}/.test(previous);
+      assert.ok(
+        sameLineReason || previousReason,
+        `${file}:${index + 1} shellcheck suppression needs a reason comment`,
+      );
+    });
+  }
 });
