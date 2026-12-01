@@ -11,7 +11,7 @@
 // license and advisory data are only reported when locally available, and
 // CODEOWNERS review is enforced by hosting branch protection, not by this file.
 import { execFileSync, spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 export const SCHEMA_VERSION = 1;
@@ -2369,6 +2369,69 @@ function markdownCell(value) {
     .replace(/\r?\n/g, " ");
 }
 
+// Recorded human review for specific findings (--ack). Entries pin the exact
+// finding tuple; anything not matched exactly still fails the gate, so a stale
+// or over-broad acknowledgment can never clear an unrelated change.
+function acknowledgmentKey(file, coordinate, changeType, oldValue, newValue) {
+  return [file, coordinate, changeType, String(oldValue), String(newValue)].join("\u0000");
+}
+
+function loadAcknowledgments(path) {
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`ack file ${path} is not readable JSON: ${detail}`);
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error(`ack file ${path} must be a JSON array of entries`);
+  }
+  const entries = new Map();
+  for (const [index, entry] of parsed.entries()) {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`ack entry ${index} must be an object`);
+    }
+    for (const field of ["file", "coordinate", "changeType"]) {
+      if (typeof entry[field] !== "string" || entry[field].length === 0) {
+        throw new Error(`ack entry ${index} must have a non-empty string "${field}"`);
+      }
+    }
+    if (entry.oldValue === undefined || entry.newValue === undefined) {
+      throw new Error(`ack entry ${index} must include oldValue and newValue`);
+    }
+    const key = acknowledgmentKey(
+      entry.file,
+      entry.coordinate,
+      entry.changeType,
+      entry.oldValue,
+      entry.newValue,
+    );
+    entries.set(key, entry);
+  }
+  return entries;
+}
+
+function applyAcknowledgments(report, ackPath) {
+  const entries = loadAcknowledgments(ackPath);
+  let count = 0;
+  for (const finding of report.findings) {
+    const key = acknowledgmentKey(
+      finding.file,
+      finding.coordinate,
+      finding.changeType,
+      finding.oldValue,
+      finding.newValue,
+    );
+    if (entries.has(key)) {
+      finding.acknowledged = true;
+      count += 1;
+    }
+  }
+  report.summary.acknowledged = count;
+  return count;
+}
+
 function renderMarkdown(report) {
   const riskLabel = { info: "Info", low: "Low", medium: "Medium", high: "High" };
   const lines = [];
@@ -2381,6 +2444,11 @@ function renderMarkdown(report) {
   lines.push(
     `- Human review required: ${report.summary.reviewRequired ? "yes" : "no"} · Lockfile-only change: ${report.summary.lockfileOnly ? "yes" : "no"}`,
   );
+  if (report.summary.acknowledged !== undefined) {
+    lines.push(
+      `- Acknowledged findings: ${report.summary.acknowledged} (recorded review in the --ack file)`,
+    );
+  }
   lines.push("");
   if (report.findings.length === 0) {
     lines.push("No monitored dependency or build-system changes were found.", "");
@@ -2423,6 +2491,8 @@ function usage() {
     "  --base <revision>     Required base revision to compare with HEAD",
     "  --format <format>     json or markdown (default: markdown)",
     "  --fail-on <risk>      high, medium, low or none (default: high)",
+    "  --ack <path>          JSON array of reviewed findings (exact file + coordinate +",
+    "                        changeType + oldValue + newValue match) that clear the gate",
     "  --sbom <path>         Write a deterministic CycloneDX 1.5 SBOM",
     "  --audit               Run npm audit for the HEAD package lock",
     "  --help                Show this help",
@@ -2434,6 +2504,7 @@ function parseArgs(argv) {
     base: null,
     format: "markdown",
     failOn: DEFAULT_FAIL_ON,
+    ack: null,
     sbom: null,
     audit: false,
     help: false,
@@ -2457,6 +2528,10 @@ function parseArgs(argv) {
       options.sbom = args.shift() ?? null;
     } else if (argument.startsWith("--sbom=")) {
       options.sbom = argument.slice("--sbom=".length);
+    } else if (argument === "--ack") {
+      options.ack = args.shift() ?? "";
+    } else if (argument.startsWith("--ack=")) {
+      options.ack = argument.slice("--ack=".length);
     } else if (argument === "--audit") {
       options.audit = true;
     } else if (argument === "--help" || argument === "-h") {
@@ -2472,6 +2547,9 @@ function parseArgs(argv) {
   }
   if (!["high", "medium", "low", "none"].includes(options.failOn)) {
     throw new Error(`--fail-on must be high, medium, low or none, got "${options.failOn}"`);
+  }
+  if (options.ack !== null && !String(options.ack).trim()) {
+    throw new Error("--ack requires a path");
   }
   return options;
 }
@@ -2494,6 +2572,9 @@ function main() {
     return;
   }
   const report = analyzeRepository(cwd, base, head, options);
+  if (options.ack) {
+    applyAcknowledgments(report, options.ack);
+  }
   const output =
     options.format === "json" ? `${JSON.stringify(report, null, 2)}\n` : renderMarkdown(report);
   process.stdout.write(output);
@@ -2501,9 +2582,11 @@ function main() {
     process.exitCode = 0;
     return;
   }
-  const highest = report.summary.highestRisk;
-  process.exitCode =
-    highest !== "none" && RISK_ORDER[highest] >= RISK_ORDER[options.failOn] ? 1 : 0;
+  const threshold = RISK_ORDER[options.failOn];
+  const blocking = report.findings.filter(
+    (finding) => RISK_ORDER[finding.risk] >= threshold && !finding.acknowledged,
+  );
+  process.exitCode = blocking.length > 0 ? 1 : 0;
 }
 
 try {

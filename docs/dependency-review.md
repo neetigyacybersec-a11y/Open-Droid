@@ -33,15 +33,52 @@ base commit through `HEAD`; untracked and unstaged work is not reviewed.
 | `--base <revision>` | Required base commit-ish to compare with `HEAD`. |
 | `--format json\|markdown` | Stable JSON (schema version 1) or Markdown. |
 | `--fail-on high\|medium\|low\|none` | Exit `1` at or above this risk. Default `high`. |
+| `--ack <path>` | JSON array of reviewed findings that clear the gate (see below). |
 | `--sbom <path>` | Write a deterministic CycloneDX 1.5 SBOM. |
 | `--audit` | Run `npm audit --package-lock-only --ignore-scripts` for the HEAD lockfile. |
 
 Exit codes:
 
-- `0` — below the configured threshold, or `--fail-on none`.
-- `1` — highest finding is at or above the threshold.
+- `0` — no unacknowledged finding at or above the threshold, or `--fail-on none`.
+- `1` — an unacknowledged finding is at or above the threshold.
 - `2` — operational failure (bad arguments, unresolved base, unreadable git
-  data, SBOM write failure). Standard output stays empty.
+  data, SBOM write failure, missing or malformed `--ack` file). Standard output
+  stays empty.
+
+## Recorded human review (`--ack`)
+
+High-risk changes are meant to be reviewed by a human, not to be banned. When a
+reviewer approves an intentional high-risk change, the approval is recorded as
+an entry in `.github/dependency-review-ack.json` (a JSON array). Each entry
+pins the exact finding:
+
+```json
+{
+  "file": "templates/compose-starter/app/build.gradle.kts",
+  "coordinate": "compileSdk",
+  "changeType": "toolchain-updated",
+  "oldValue": "35",
+  "newValue": "36",
+  "reviewedBy": "@owner",
+  "note": "Reviewed for issue #121."
+}
+```
+
+Rules:
+
+- A finding is acknowledged only when `file`, `coordinate`, `changeType`,
+  `oldValue` and `newValue` all match an entry exactly. Stale entries, entries
+  for a different coordinate in the same file, and over-broad entries do not
+  clear anything.
+- Acknowledged findings stay in the report with `acknowledged: true` and are
+  counted in `summary.acknowledged`; they are not hidden.
+- A missing or malformed `--ack` file exits `2` (fail closed), never `0`.
+- CI passes `--ack .github/dependency-review-ack.json`. Prune entries once the
+  reviewed change is part of the base history; entries only matter for diffs
+  that still contain the change.
+
+This records the human review that #107 requires; it does not lower the
+detection threshold or classify anything as safe by default.
 
 ## What is monitored
 

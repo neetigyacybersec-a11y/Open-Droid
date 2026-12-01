@@ -777,3 +777,105 @@ dependencies {
     rmSync(f.dir, { recursive: true, force: true });
   }
 });
+
+// ISSUE-121 / #107 follow-up: high-risk findings may be covered by a recorded
+// human review. An acknowledgment pins the exact finding tuple; anything the
+// entry does not match exactly still fails the gate.
+
+function writeAck(dir, entries) {
+  const path = join(dir, "ack.json");
+  writeFileSync(path, JSON.stringify(entries, null, 2));
+  return path;
+}
+
+const sdkOnly = { "app/build.gradle.kts": "android {\n  compileSdk = 34\n}\n" };
+const sdkBumped = {
+  "app/build.gradle.kts": "android {\n  compileSdk = 35\n}\n",
+};
+const sdkAckEntry = {
+  file: "app/build.gradle.kts",
+  coordinate: "compileSdk",
+  changeType: "toolchain-updated",
+  oldValue: "34",
+  newValue: "35",
+  reviewedBy: "fixture-reviewer",
+  note: "reviewed for the fixture",
+};
+
+test("an exact acknowledgment records human review and clears a high-risk gate", () => {
+  const f = fixture(sdkOnly);
+  try {
+    commit(f.dir, sdkBumped);
+    const ack = writeAck(f.dir, [sdkAckEntry]);
+    const report = jsonReview(f.dir, f.base, ["--ack", ack], 0);
+    const change = finding(report, "toolchain-updated", "compileSdk");
+    assert.ok(change, "the toolchain change must still be reported");
+    assert.equal(change.acknowledged, true, "acknowledged findings stay visible");
+    assert.equal(report.summary.acknowledged, 1);
+  } finally {
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("a stale acknowledgment does not cover the actual change", () => {
+  const f = fixture(sdkOnly);
+  try {
+    commit(f.dir, sdkBumped);
+    const ack = writeAck(f.dir, [{ ...sdkAckEntry, newValue: "36" }]);
+    const result = review(f.dir, ["--base", f.base, "--format", "json", "--ack", ack]);
+    assert.equal(result.status, 1, "a mismatched old/new pair must not clear the gate");
+    const report = JSON.parse(result.stdout);
+    const change = finding(report, "toolchain-updated", "compileSdk");
+    assert.ok(!change.acknowledged, "stale entries must not acknowledge findings");
+  } finally {
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("acknowledgment is scoped per exact finding, not per file or class", () => {
+  const both = {
+    "app/build.gradle.kts": "android {\n  compileSdk = 34\n  targetSdk = 34\n}\n",
+  };
+  const bothBumped = {
+    "app/build.gradle.kts": "android {\n  compileSdk = 35\n  targetSdk = 35\n}\n",
+  };
+  const f = fixture(both);
+  try {
+    commit(f.dir, bothBumped);
+    const ack = writeAck(f.dir, [sdkAckEntry]);
+    const result = review(f.dir, ["--base", f.base, "--format", "json", "--ack", ack]);
+    assert.equal(
+      result.status,
+      1,
+      "acknowledging one coordinate must not clear a different coordinate in the same file",
+    );
+    const report = JSON.parse(result.stdout);
+    assert.equal(finding(report, "toolchain-updated", "compileSdk").acknowledged, true);
+    assert.ok(!finding(report, "toolchain-updated", "targetSdk").acknowledged);
+  } finally {
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("a malformed acknowledgment file fails closed", () => {
+  const f = fixture(sdkOnly);
+  try {
+    commit(f.dir, sdkBumped);
+    const brokenJson = join(f.dir, "broken.json");
+    writeFileSync(brokenJson, "{not json");
+    const badJson = review(f.dir, ["--base", f.base, "--format", "json", "--ack", brokenJson]);
+    assert.equal(badJson.status, 2, "invalid JSON must fail closed, never pass");
+    assert.equal(badJson.stdout, "", "a failed run must not emit a passing report");
+
+    const missingField = writeAck(f.dir, [{ file: "app/build.gradle.kts" }]);
+    const badEntry = review(f.dir, ["--base", f.base, "--format", "json", "--ack", missingField]);
+    assert.equal(badEntry.status, 2, "entries missing required fields must fail closed");
+    assert.equal(badEntry.stdout, "");
+
+    const missingFile = join(f.dir, "does-not-exist.json");
+    const noFile = review(f.dir, ["--base", f.base, "--format", "json", "--ack", missingFile]);
+    assert.equal(noFile.status, 2, "an explicit --ack path must exist");
+  } finally {
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});

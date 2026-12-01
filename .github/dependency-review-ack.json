@@ -1,0 +1,110 @@
+[
+  {
+    "file": "examples/hello-compose/app/build.gradle.kts",
+    "coordinate": "compileSdk",
+    "changeType": "toolchain-updated",
+    "oldValue": "35",
+    "newValue": "36",
+    "reviewedBy": "@neetigyacybersec-a11y",
+    "note": "Reviewed and approved as CODEOWNER for issue #121 (API 36 baseline), 2026-12-01."
+  },
+  {
+    "file": "examples/hello-compose/app/build.gradle.kts",
+    "coordinate": "targetSdk",
+    "changeType": "toolchain-updated",
+    "oldValue": "35",
+    "newValue": "36",
+    "reviewedBy": "@neetigyacybersec-a11y",
+    "note": "Reviewed and approved as CODEOWNER for issue #121 (API 36 baseline), 2026-12-01."
+  },
+  {
+    "file": "examples/hello-compose/build.gradle.kts",
+    "coordinate": "com.android.application",
+    "changeType": "plugin-updated",
+    "oldValue": "8.7.2",
+    "newValue": "8.9.1",
+    "reviewedBy": "@neetigyacybersec-a11y",
+    "note": "Reviewed and approved as CODEOWNER for issue #121 (API 36 baseline), 2026-12-01."
+  },
+  {
+    "file": "examples/packs-reference/app/build.gradle.kts",
+    "coordinate": "compileSdk",
+    "changeType": "toolchain-updated",
+    "oldValue": "35",
+    "newValue": "36",
+    "reviewedBy": "@neetigyacybersec-a11y",
+    "note": "Reviewed and approved as CODEOWNER for issue #121 (API 36 baseline), 2026-12-01."
+  },
+  {
+    "file": "examples/packs-reference/app/build.gradle.kts",
+    "coordinate": "targetSdk",
+    "changeType": "toolchain-updated",
+    "oldValue": "35",
+    "newValue": "36",
+    "reviewedBy": "@neetigyacybersec-a11y",
+    "note": "Reviewed and approved as CODEOWNER for issue #121 (API 36 baseline), 2026-12-01."
+  },
+  {
+    "file": "examples/packs-reference/build.gradle.kts",
+    "coordinate": "com.android.application",
+    "changeType": "plugin-updated",
+    "oldValue": "8.7.2",
+    "newValue": "8.9.1",
+    "reviewedBy": "@neetigyacybersec-a11y",
+    "note": "Reviewed and approved as CODEOWNER for issue #121 (API 36 baseline), 2026-12-01."
+  },
+  {
+    "file": "examples/vuln-app/app/build.gradle.kts",
+    "coordinate": "compileSdk",
+    "changeType": "toolchain-updated",
+    "oldValue": "35",
+    "newValue": "36",
+    "reviewedBy": "@neetigyacybersec-a11y",
+    "note": "Reviewed and approved as CODEOWNER for issue #121 (API 36 baseline), 2026-12-01."
+  },
+  {
+    "file": "examples/vuln-app/app/build.gradle.kts",
+    "coordinate": "targetSdk",
+    "changeType": "toolchain-updated",
+    "oldValue": "35",
+    "newValue": "36",
+    "reviewedBy": "@neetigyacybersec-a11y",
+    "note": "Reviewed and approved as CODEOWNER for issue #121 (API 36 baseline), 2026-12-01."
+  },
+  {
+    "file": "examples/vuln-app/build.gradle.kts",
+    "coordinate": "com.android.application",
+    "changeType": "plugin-updated",
+    "oldValue": "8.7.2",
+    "newValue": "8.9.1",
+    "reviewedBy": "@neetigyacybersec-a11y",
+    "note": "Reviewed and approved as CODEOWNER for issue #121 (API 36 baseline), 2026-12-01."
+  },
+  {
+    "file": "templates/compose-starter/app/build.gradle.kts",
+    "coordinate": "compileSdk",
+    "changeType": "toolchain-updated",
+    "oldValue": "35",
+    "newValue": "36",
+    "reviewedBy": "@neetigyacybersec-a11y",
+    "note": "Reviewed and approved as CODEOWNER for issue #121 (API 36 baseline), 2026-12-01."
+  },
+  {
+    "file": "templates/compose-starter/app/build.gradle.kts",
+    "coordinate": "targetSdk",
+    "changeType": "toolchain-updated",
+    "oldValue": "35",
+    "newValue": "36",
+    "reviewedBy": "@neetigyacybersec-a11y",
+    "note": "Reviewed and approved as CODEOWNER for issue #121 (API 36 baseline), 2026-12-01."
+  },
+  {
+    "file": "templates/compose-starter/build.gradle.kts",
+    "coordinate": "com.android.application",
+    "changeType": "plugin-updated",
+    "oldValue": "8.7.2",
+    "newValue": "8.9.1",
+    "reviewedBy": "@neetigyacybersec-a11y",
+    "note": "Reviewed and approved as CODEOWNER for issue #121 (API 36 baseline), 2026-12-01."
+  }
+]

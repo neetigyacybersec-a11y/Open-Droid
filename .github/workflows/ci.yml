@@ -67,6 +67,7 @@ jobs:
           node scripts/dependency-review.mjs \
             --base "${{ steps.base.outputs.base }}" \
             --format markdown \
+            --ack .github/dependency-review-ack.json \
             --fail-on high > dependency-review.md 2> dependency-review.err
           status=$?
           set -e
