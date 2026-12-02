@@ -4,7 +4,7 @@ import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import path, { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -30,33 +30,37 @@ function run(args, opts = {}) {
   });
 }
 
+function installFakeNpm(dir, auditJson) {
+  const bin = join(dir, "bin");
+  mkdirSync(bin, { recursive: true });
+  const payload = JSON.stringify(auditJson);
+  const js = join(bin, "fake-npm.js");
+  writeFileSync(js, `process.stdout.write(${JSON.stringify(payload)});\n`);
+  writeFileSync(join(bin, "npm"), `#!/usr/bin/env node\nrequire(${JSON.stringify(js)});\n`);
+  chmodSync(join(bin, "npm"), 0o755);
+  writeFileSync(join(bin, "npm.cmd"), `@echo off\r\n"${process.execPath}" "${js}" %*\r\n`);
+  return { bin, env: { PATH: `${bin}${path.delimiter}${process.env.PATH}` } };
+}
+
 test("dependency audit reports npm findings and never marks unavailable as pass", () => {
   const dir = mkRepo();
-  const bin = join(dir, "bin");
-  mkdirSync(bin);
-  const fakeNpm = join(bin, "npm");
-  writeFileSync(
-    fakeNpm,
-    `#!/usr/bin/env node
-process.stdout.write(JSON.stringify({
-  metadata: { vulnerabilities: { info:0, low:0, moderate:0, high:1, critical:0, total:1 } },
-  vulnerabilities: {
-    "bad-pkg": {
-      severity: "high",
-      isDirect: true,
-      range: "1.0.0 - 1.0.1",
-      fixAvailable: { version: "1.0.2" },
-      via: [{ title: "Bad thing", url: "https://example.test/GHSA-1", source: 1 }]
-    }
-  }
-}));\n`,
-  );
-  chmodSync(fakeNpm, 0o755);
+  const fake = installFakeNpm(dir, {
+    metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 1, critical: 0, total: 1 } },
+    vulnerabilities: {
+      "bad-pkg": {
+        severity: "high",
+        isDirect: true,
+        range: "1.0.0 - 1.0.1",
+        fixAvailable: { version: "1.0.2" },
+        via: [{ title: "Bad thing", url: "https://example.test/GHSA-1", source: 1 }],
+      },
+    },
+  });
   const outJson = join(dir, "out.json");
   const outMd = join(dir, "out.md");
   const r = run(["--format", "json", "--output", outJson, "--summary", outMd, "--strict"], {
     cwd: dir,
-    env: { PATH: `${bin}:${process.env.PATH}` },
+    env: fake.env,
   });
   assert.notEqual(r.status, 0, "unwaived high finding must fail strict mode");
   const report = JSON.parse(readFileSync(outJson, "utf8"));
@@ -79,20 +83,12 @@ process.stdout.write(JSON.stringify({
 
 test("dependency audit waivers require owner/rationale/expiry and expire", () => {
   const dir = mkRepo();
-  const bin = join(dir, "bin");
-  mkdirSync(bin);
-  const fakeNpm = join(bin, "npm");
-  writeFileSync(
-    fakeNpm,
-    `#!/usr/bin/env node
-process.stdout.write(JSON.stringify({
-  metadata: { vulnerabilities: { info:0, low:0, moderate:0, high:1, critical:0, total:1 } },
-  vulnerabilities: {
-    "bad-pkg": { severity: "high", isDirect: false, range: "1.0.0", fixAvailable: false, via: [{ title: "Bad", url: "https://example.test/GHSA-2" }] }
-  }
-}));\n`,
-  );
-  chmodSync(fakeNpm, 0o755);
+  const fake = installFakeNpm(dir, {
+    metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 1, critical: 0, total: 1 } },
+    vulnerabilities: {
+      "bad-pkg": { severity: "high", isDirect: false, range: "1.0.0", fixAvailable: false, via: [{ title: "Bad", url: "https://example.test/GHSA-2" }] },
+    },
+  });
 
   const waivers = join(dir, "waivers.json");
   writeFileSync(
@@ -112,7 +108,7 @@ process.stdout.write(JSON.stringify({
   );
   let r = run(["--format", "json", "--waivers", waivers, "--strict"], {
     cwd: dir,
-    env: { PATH: `${bin}:${process.env.PATH}` },
+    env: fake.env,
   });
   // strict fails on unavailable gradle surface? no, we changed strict to only fail on unwaived high/critical/waiverErrors.
   // but gradle unavailable makes status unavailable; strict should still pass if no unwaived high.
@@ -137,7 +133,7 @@ process.stdout.write(JSON.stringify({
   );
   r = run(["--format", "json", "--waivers", waivers, "--strict"], {
     cwd: dir,
-    env: { PATH: `${bin}:${process.env.PATH}` },
+    env: fake.env,
   });
   assert.notEqual(r.status, 0);
   const expiredReport = JSON.parse(r.stdout);
@@ -146,7 +142,7 @@ process.stdout.write(JSON.stringify({
   writeFileSync(waivers, JSON.stringify({ waivers: [{ id: "bad", package: "x" }] }));
   r = run(["--format", "json", "--waivers", waivers, "--strict"], {
     cwd: dir,
-    env: { PATH: `${bin}:${process.env.PATH}` },
+    env: fake.env,
   });
   assert.notEqual(r.status, 0);
   const bad = JSON.parse(r.stdout);
@@ -156,12 +152,8 @@ process.stdout.write(JSON.stringify({
 
 test("dependency audit reports container base image inventory and marks deep scan out of scope", () => {
   const dir = mkRepo();
-  const bin = join(dir, "bin");
-  mkdirSync(bin);
-  const fakeNpm = join(bin, "npm");
-  writeFileSync(fakeNpm, "#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({metadata:{vulnerabilities:{info:0,low:0,moderate:0,high:0,critical:0,total:0}},vulnerabilities:{}}));\n");
-  chmodSync(fakeNpm, 0o755);
-  const r = run(["--format", "json"], { cwd: dir, env: { PATH: `${bin}:${process.env.PATH}` } });
+  const fake = installFakeNpm(dir, { metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 } }, vulnerabilities: {} });
+  const r = run(["--format", "json"], { cwd: dir, env: fake.env });
   const report = JSON.parse(r.stdout);
   const container = report.surfaces.find((s) => s.surface === "container");
   assert.equal(container.status, "unknown");
