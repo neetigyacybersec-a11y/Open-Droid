@@ -41,6 +41,7 @@ function run(cmd, args, opts = {}) {
     timeout: opts.timeout ?? 120_000,
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
     maxBuffer: 10 * 1024 * 1024,
+    shell: opts.shell ?? process.platform === "win32",
   });
 }
 
@@ -148,7 +149,9 @@ function readJsonFromText(text) {
 }
 
 function summarizeGradle(cwd) {
-  const gradle = run("bash", ["-lc", "command -v gradle"], { cwd, timeout: 10_000 });
+  const gradle = process.platform === "win32"
+    ? run("where", ["gradle"], { cwd, timeout: 10_000 })
+    : run("bash", ["-lc", "command -v gradle"], { cwd, timeout: 10_000 });
   const hasGradle = gradle.status === 0 && String(gradle.stdout).trim();
   const findings = [];
   const fixtures = [];
