@@ -48,6 +48,14 @@ case "$1" in
   root) exit «ROOT_EXIT:-0» ;;
   remount) exit 1 ;;
   push) exit «PUSH_EXIT:-0» ;;
+  reverse)
+    shift
+    case "$1" in
+      --remove)
+        exit "«REVERSE_REMOVE_EXIT:-0»" ;;
+      *)
+        exit "«REVERSE_INSTALL_EXIT:-0»" ;;
+    esac ;;
   shell)
     shift
     case "$1" in
@@ -412,6 +420,89 @@ posixTest("net_capture durable session semantics (issue 76)", async () => {
     assert.equal(readState().sessionId, sessionB.sessionId);
     assert.equal(processAlive(sessionB.pid), true);
     await handleNetCapture({ action: "stop" });
+  }
+
+  // --- Issue 186: physical devices use adb reverse + loopback proxy ----------
+  await stopIfActive();
+  clearCalls();
+  clearProxy();
+  delete process.env.REVERSE_INSTALL_EXIT;
+  delete process.env.REVERSE_REMOVE_EXIT;
+  {
+    const started = await handleNetCapture({
+      action: "start",
+      deviceId: "R3CN30ABCDE",
+      port: 8080,
+      durationSec: 30,
+    });
+    assert.match(started.content[0].text, /capture started/);
+    assert.match(started.content[0].text, /adb reverse tcp:8080 tcp:8080 \(physical device loopback\)/);
+    const state = readState();
+    assert.equal(state.serial, "R3CN30ABCDE");
+    assert.equal(state.transport, "physical");
+    assert.deepEqual(state.reverse, { spec: "tcp:8080" });
+    assert.equal(state.appliedProxy, "127.0.0.1:8080");
+    assert.equal(readProxy(), "127.0.0.1:8080");
+    assert.ok(
+      adbCalls().some((l) => l.includes("-s R3CN30ABCDE reverse tcp:8080 tcp:8080")),
+      "adb reverse install recorded",
+    );
+    const stopped = await handleNetCapture({ action: "stop", deviceId: "R3CN30ABCDE" });
+    assert.match(stopped.content[0].text, /capture stopped/);
+    assert.equal(readProxy(), null, "proxy restored (unset)");
+    assert.equal(readState(), null);
+    assert.ok(
+      adbCalls().some((l) => l.includes("-s R3CN30ABCDE reverse --remove tcp:8080")),
+      "exact reverse mapping removed on stop",
+    );
+  }
+
+  // --- Reverse setup failure must not mutate device proxy ---------------------
+  await stopIfActive();
+  clearCalls();
+  writeProxy("127.0.0.1:8888");
+  process.env.REVERSE_INSTALL_EXIT = "1";
+  {
+    await assert.rejects(
+      handleNetCapture({ action: "start", deviceId: "R3CN30ABCDE", port: 8081, durationSec: 30 }),
+      /failed to create adb reverse tcp:8081.*device proxy was not modified/i,
+    );
+    assert.equal(readProxy(), "127.0.0.1:8888", "original proxy preserved");
+    assert.equal(readState(), null, "no session persisted on reverse failure");
+    assert.ok(
+      !adbCalls().some((l) => l.includes("settings put global http_proxy 127.0.0.1:8081")),
+      "proxy was never applied",
+    );
+  }
+  delete process.env.REVERSE_INSTALL_EXIT;
+
+  // --- Reverse removal failure on stop is reported as recovery-required -------
+  await stopIfActive();
+  clearCalls();
+  writeProxy("127.0.0.1:8888");
+  {
+    await handleNetCapture({ action: "start", deviceId: "R3CN30ABCDE", port: 8082, durationSec: 30 });
+    process.env.REVERSE_REMOVE_EXIT = "1";
+    const stopped = await handleNetCapture({ action: "stop", deviceId: "R3CN30ABCDE" });
+    assert.match(stopped.content[0].text, /status=recovery-required/);
+    assert.match(stopped.content[0].text, /failed to remove adb reverse tcp:8082/);
+    assert.equal(readProxy(), "127.0.0.1:8888", "proxy still restored even if reverse cleanup failed");
+  }
+  delete process.env.REVERSE_REMOVE_EXIT;
+
+  // --- Emulator capture still uses emulator host alias ------------------------
+  await stopIfActive();
+  clearCalls();
+  clearProxy();
+  {
+    const started = await handleNetCapture({ action: "start", deviceId: "emulator-5554", port: 8083, durationSec: 30 });
+    const state = readState();
+    assert.equal(state.transport, "emulator");
+    assert.equal(state.appliedProxy, "10.0.2.2:8083");
+    assert.equal(readProxy(), "10.0.2.2:8083");
+    assert.match(started.content[0].text, /Android emulator host alias/);
+    assert.ok(!adbCalls().some((l) => l.includes(" reverse ")), "no adb reverse for emulator");
+    await handleNetCapture({ action: "stop", deviceId: "emulator-5554" });
   }
 
   rmSync(work, { recursive: true, force: true });

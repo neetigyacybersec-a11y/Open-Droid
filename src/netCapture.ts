@@ -35,6 +35,13 @@ export interface NetCaptureArgs {
 
 export type ProxySetting = { kind: "unset" } | { kind: "set"; value: string };
 
+export type CaptureTransport = "emulator" | "physical";
+
+export interface CaptureReverse {
+  /** Exact adb reverse spec created for this session, e.g. "tcp:8080". */
+  spec: string;
+}
+
 export interface CaptureSession {
   version: typeof STATE_VERSION;
   sessionId: string;
@@ -42,6 +49,10 @@ export interface CaptureSession {
   serial: string;
   originalProxy: ProxySetting;
   appliedProxy: string;
+  /** How the device reaches the host mitmdump. Absent on legacy v1 records. */
+  transport?: CaptureTransport;
+  /** Present when transport is physical; removed on stop/recovery. */
+  reverse?: CaptureReverse;
   pid: number;
   /** Process start identity as reported by ps/CIM, when available. */
   processStart: string | null;
@@ -90,25 +101,42 @@ function isProxySetting(value: unknown): value is ProxySetting {
   return v.kind === "unset" || (v.kind === "set" && typeof v.value === "string");
 }
 
+function isCaptureReverse(value: unknown): value is CaptureReverse {
+  return Boolean(
+    value &&
+    typeof value === "object" &&
+    typeof (value as { spec?: unknown }).spec === "string" &&
+    (value as { spec: string }).spec.length > 0,
+  );
+}
+
 function isCaptureSession(value: unknown): value is CaptureSession {
   if (!value || typeof value !== "object") return false;
   const s = value as Record<string, unknown>;
+  const strOk = [
+    "sessionId",
+    "serial",
+    "appliedProxy",
+    "har",
+    "log",
+    "startedAt",
+    "expiresAt",
+  ].every((k) => typeof s[k] === "string");
+  const transport = s.transport;
+  const transportOk =
+    transport === undefined || transport === "emulator" || transport === "physical";
   return (
+    strOk &&
     s.version === STATE_VERSION &&
-    typeof s.sessionId === "string" &&
-    typeof s.serial === "string" &&
     isProxySetting(s.originalProxy) &&
-    typeof s.appliedProxy === "string" &&
+    transportOk &&
+    (s.reverse === undefined || isCaptureReverse(s.reverse)) &&
     typeof s.pid === "number" &&
     Number.isInteger(s.pid) &&
     s.pid > 0 &&
     (s.processStart === null || typeof s.processStart === "string") &&
     typeof s.port === "number" &&
-    typeof s.har === "string" &&
-    typeof s.log === "string" &&
-    typeof s.startedAt === "string" &&
-    typeof s.expiresAt === "string" &&
-    Number.isFinite(Date.parse(s.expiresAt))
+    Number.isFinite(Date.parse(s.expiresAt as string))
   );
 }
 
@@ -212,6 +240,27 @@ async function applyDeviceProxy(serial: string, value: string): Promise<string |
 
 async function restoreDeviceProxy(serial: string, setting: ProxySetting): Promise<string | null> {
   const r = await run("adb", ["-s", serial, ...proxyRestoreArgs(setting)], { timeout: 30_000 });
+  return r.code === 0 ? null : (r.stderr || r.stdout).trim() || "no output";
+}
+
+function isEmulatorSerial(serial: string): boolean {
+  return /^emulator-\d+$/i.test(serial);
+}
+
+async function installReverse(serial: string, port: number): Promise<string | null> {
+  const spec = `tcp:${port}`;
+  const r = await run("adb", ["-s", serial, "reverse", spec, spec], { timeout: 30_000 });
+  return r.code === 0 ? null : (r.stderr || r.stdout).trim() || "no output";
+}
+
+async function removeReverse(
+  serial: string,
+  reverse: CaptureReverse | undefined,
+): Promise<string | null> {
+  if (!reverse) return null;
+  const r = await run("adb", ["-s", serial, "reverse", "--remove", reverse.spec], {
+    timeout: 30_000,
+  });
   return r.code === 0 ? null : (r.stderr || r.stdout).trim() || "no output";
 }
 
@@ -367,50 +416,55 @@ async function recordRecoveryFailure(
   }
 }
 
+function termEndStatus(reason: TerminateResult["reason"], signalled: boolean): EndStatus {
+  if (reason === "identity-mismatch") return "identity-mismatch";
+  if (reason === "still-running") return "recovery-required";
+  return signalled ? "stopped" : "already-exited";
+}
+
 async function finishSession(session: CaptureSession): Promise<EndResult> {
   cancelAutoStop(session.sessionId);
   const warnings: string[] = [];
   const term = await terminateOwned(session);
   if (term.reason === "identity-mismatch") {
     warnings.push(
-      `pid ${session.pid} no longer matches capture session ${session.sessionId}; ` +
-        `the unrelated process was not signalled`,
+      `pid ${session.pid} no longer matches capture session ${session.sessionId}; the unrelated process was not signalled`,
     );
-  }
-  if (term.reason === "still-running") {
+  } else if (term.reason === "still-running") {
     warnings.push(
-      `mitmdump pid ${session.pid} did not exit after SIGTERM/SIGKILL; ` +
-        `the session record is retained so a later stop can retry`,
+      `mitmdump pid ${session.pid} did not exit after SIGTERM/SIGKILL; the session record is retained so a later stop can retry`,
     );
   }
-  if (!session.har || !(await fileExists(session.har))) {
+  if (!(await fileExists(session.har)))
     warnings.push(`HAR not written at ${session.har} — check ${session.log}`);
-  }
 
   const restoreError = await restoreDeviceProxy(session.serial, session.originalProxy);
-  let status: EndStatus;
-  if (term.reason === "identity-mismatch") status = "identity-mismatch";
-  else if (term.reason === "still-running") status = "recovery-required";
-  else status = term.signalled ? "stopped" : "already-exited";
+  const reverseCleanupError = await removeReverse(session.serial, session.reverse);
+  let status = termEndStatus(term.reason, term.signalled);
 
   if (restoreError) {
     status = "recovery-required";
     warnings.push(
-      `failed to restore the original HTTP proxy on ${session.serial}: ${restoreError}; ` +
-        `run manually: ${manualProxyCommand(session.serial, session.originalProxy)}`,
+      `failed to restore the original HTTP proxy on ${session.serial}: ${restoreError}; run manually: ${manualProxyCommand(session.serial, session.originalProxy)}`,
     );
     const recordWarning = await recordRecoveryFailure(session, restoreError);
     if (recordWarning) warnings.push(recordWarning);
-  } else if (term.reason !== "still-running") {
+  }
+  if (reverseCleanupError) {
+    status = "recovery-required";
+    warnings.push(
+      `failed to remove adb reverse ${session.reverse?.spec} on ${session.serial}: ${reverseCleanupError}; run manually: adb -s ${session.serial} reverse --remove ${session.reverse?.spec}`,
+    );
+    if (!restoreError) {
+      const recordWarning = await recordRecoveryFailure(session, reverseCleanupError);
+      if (recordWarning) warnings.push(recordWarning);
+    }
+  }
+  if (!restoreError && !reverseCleanupError && term.reason !== "still-running") {
     await removeCaptureState(session.sessionId);
   }
 
-  return {
-    status,
-    har: session.har,
-    harWritten: Boolean(session.har && (await fileExists(session.har))),
-    warnings,
-  };
+  return { status, har: session.har, harWritten: await fileExists(session.har), warnings };
 }
 
 async function stopSessionById(sessionId: string): Promise<EndResult | null> {
@@ -547,82 +601,161 @@ async function stopSpawnedChild(child: ManagedProcess | undefined): Promise<void
   await child?.stop(KILL_WAIT_MS, KILL_WAIT_MS);
 }
 
-export async function handleNetCapture(args: NetCaptureArgs) {
-  if (args.action === "stop") {
-    return withCaptureLock(async () => {
-      const current = await readCaptureState();
-      if (current.kind === "none") {
-        return { content: [{ type: "text" as const, text: "no active capture (no state file)" }] };
-      }
-      if (current.kind === "corrupt") throw new Error(stateErrorMessage("corrupt"));
-      if (current.kind === "legacy") {
-        const legacy = current.state;
-        if (pidRunning(legacy.pid)) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text:
-                  `status=recovery-required\n` +
-                  `legacy capture state at ${PIDFILE} has no device or process identity; ` +
-                  `refusing to signal pid ${legacy.pid}. Inspect the record, stop the process ` +
-                  `manually, and clear the device proxy by hand. HAR: ${legacy.har}`,
-              },
-            ],
-            isError: true,
-          };
-        }
-        await rm(PIDFILE, { force: true });
+async function stopCapture(args: NetCaptureArgs) {
+  return withCaptureLock(async () => {
+    const current = await readCaptureState();
+    if (current.kind === "none") {
+      return { content: [{ type: "text" as const, text: "no active capture (no state file)" }] };
+    }
+    if (current.kind === "corrupt") throw new Error(stateErrorMessage("corrupt"));
+    if (current.kind === "legacy") {
+      if (pidRunning(current.state.pid)) {
         return {
           content: [
             {
               type: "text" as const,
-              text:
-                `no active capture (legacy record for pid ${legacy.pid} was already dead; removed). ` +
-                `No proxy was changed because the record has no device binding. HAR: ${legacy.har}`,
+              text: `status=recovery-required\nlegacy capture state at ${PIDFILE} has no device or process identity; refusing to signal pid ${current.state.pid}. Inspect the record, stop the process manually, and clear the device proxy by hand. HAR: ${current.state.har}`,
             },
           ],
+          isError: true,
         };
       }
-
-      const session = current.session;
-      if (args.deviceId && args.deviceId !== session.serial) {
-        throw new Error(
-          `capture session ${session.sessionId} is bound to ${session.serial}, not ` +
-            `${args.deviceId}; refusing to stop or restore a different device — ` +
-            `retry with deviceId=${session.serial} or omit deviceId`,
-        );
-      }
-      const result = await finishSession(session);
+      await rm(PIDFILE, { force: true });
       return {
-        content: [{ type: "text" as const, text: renderEnd(session, result) }],
-        isError: result.status === "recovery-required",
+        content: [
+          {
+            type: "text" as const,
+            text: `no active capture (legacy record for pid ${current.state.pid} was already dead; removed). No proxy was changed because the record has no device binding. HAR: ${current.state.har}`,
+          },
+        ],
       };
+    }
+    const session = current.session;
+    if (args.deviceId && args.deviceId !== session.serial) {
+      throw new Error(
+        `capture session ${session.sessionId} is bound to ${session.serial}, not ${args.deviceId}; refusing to stop or restore a different device — retry with deviceId=${session.serial} or omit deviceId`,
+      );
+    }
+    const result = await finishSession(session);
+    return {
+      content: [{ type: "text" as const, text: renderEnd(session, result) }],
+      isError: result.status === "recovery-required",
+    };
+  });
+}
+
+async function spawnMitmdump(mitm: string, port: number, har: string, log: string) {
+  const fd = openSync(log, "a");
+  let child: ReturnType<typeof spawnManaged> | undefined;
+  try {
+    child = spawnManaged(mitm, ["-p", String(port), "--set", `hardump=${har}`], {
+      detached: true,
+      stdio: ["ignore", fd, fd],
     });
+    const pid = await child.waitForSpawn();
+    if (!pid) throw new Error("failed to spawn mitmdump");
+    await sleep(500);
+    if (!pidRunning(pid)) {
+      let tail = "";
+      try {
+        tail = (await readFile(log, "utf8")).trim().split("\n").slice(-5).join("\n");
+      } catch {
+        /* no log */
+      }
+      throw new Error(
+        `mitmdump exited immediately (port ${port} already in use?): ${tail || "no output"}`,
+      );
+    }
+    return { child, pid };
+  } finally {
+    closeSync(fd);
   }
+}
 
-  const port = args.port ?? 8080;
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error(`invalid port ${port}: expected an integer in 1..65535`);
+async function installCaptureCa(
+  serial: string,
+  rooted: boolean,
+  warnings: string[],
+): Promise<string | null> {
+  if (!rooted) return null;
+  if (!(await fileExists(MITM_CA_PATH))) {
+    warnings.push(`mitmproxy CA was not created at ${MITM_CA_PATH}`);
+    return null;
   }
-  const durationSec = args.durationSec ?? 30;
-  if (!Number.isFinite(durationSec) || durationSec <= 0 || durationSec > 86400) {
-    throw new Error(`invalid durationSec ${durationSec}: expected a number in 1..86400 seconds`);
-  }
+  return installMitmCa(serial, warnings);
+}
 
+function buildStartDetails(
+  session: CaptureSession,
+  caInstalled: string | null,
+  rooted: boolean,
+  durationSec: number,
+  warnings: string[],
+): string[] {
+  const proxyDetail = sessionTransportDetail(session);
+  const caDetail = caInstalled
+    ? `CA installed at ${caInstalled}`
+    : rooted
+      ? "CA not installed; on API 34+ the system CA store lives in the Conscrypt APEX, so system-trust install may fail — see docs/troubleshooting.md (APEX overlay/Magisk)"
+      : "device not rooted; system CA not installed (a rootable google_apis image is required)";
+  const restore =
+    session.originalProxy.kind === "unset" ? "an unset proxy" : `'${session.originalProxy.value}'`;
+  return [
+    proxyDetail,
+    caDetail,
+    `auto-stop at ${session.expiresAt} (in ${durationSec}s) — the HAR is flushed when mitmdump exits`,
+    `if this MCP process exits, the persisted session is recovered on the next start or server startup: the owned mitmdump is stopped and ${session.serial} is restored to ${restore}`,
+    ...warnings.map((w) => `warning: ${w}`),
+  ];
+}
+
+function sessionTransportDetail(session: CaptureSession): string {
+  if (session.transport === "physical" && session.reverse) {
+    return `proxy set to ${session.appliedProxy} via adb reverse ${session.reverse.spec} ${session.reverse.spec} (physical device loopback)`;
+  }
+  return `proxy set to ${session.appliedProxy} (Android emulator host alias)`;
+}
+
+async function installReverseOrThrow(session: CaptureSession, port: number, child: ManagedProcess) {
+  if (!session.reverse) return;
+  const err = await installReverse(session.serial, port);
+  if (!err) return;
+  await stopSpawnedChild(child);
+  await removeCaptureState(session.sessionId);
+  throw new Error(
+    `failed to create adb reverse ${session.reverse.spec} for ${session.serial}: ${err} — the device proxy was not modified; check 'adb -s ${session.serial} reverse --list' and USB debugging`,
+  );
+}
+
+async function applyProxyOrThrow(session: CaptureSession, child: ManagedProcess) {
+  const setError = await applyDeviceProxy(session.serial, session.appliedProxy);
+  if (!setError) return;
+  await stopSpawnedChild(child);
+  const restoreError = await restoreDeviceProxy(session.serial, session.originalProxy);
+  const reverseCleanupError = await removeReverse(session.serial, session.reverse);
+  let message = `failed to set device HTTP proxy: ${setError} — check 'adb devices' and that the device is reachable`;
+  if (restoreError) {
+    const recordWarning = await recordRecoveryFailure(session, restoreError);
+    message += `\nstatus=recovery-required\ndevice=${session.serial}\nfailed to restore the original proxy: ${restoreError}\nrun manually: ${manualProxyCommand(session.serial, session.originalProxy)}`;
+    if (recordWarning) message += `\nwarning: ${recordWarning}`;
+  } else {
+    await removeCaptureState(session.sessionId);
+  }
+  if (reverseCleanupError)
+    message += `\nwarning: failed to remove adb reverse ${session.reverse?.spec} on ${session.serial}: ${reverseCleanupError}; run manually: adb -s ${session.serial} reverse --remove ${session.reverse?.spec}`;
+  throw new Error(message);
+}
+
+async function startCapture(args: NetCaptureArgs, port: number, durationSec: number) {
   return withCaptureLock(async () => {
     const warnings: string[] = [];
     await prepareForStart(warnings, port);
-
     const serial = await resolveDeviceSerial(args.deviceId);
     const original = await readDeviceProxy(serial);
-    if (!original.ok) {
+    if (!original.ok)
       throw new Error(
-        `could not read the existing HTTP proxy on ${serial}: ${original.detail} — ` +
-          `refusing to start without a value to restore`,
+        `could not read the existing HTTP proxy on ${serial}: ${original.detail} — refusing to start without a value to restore`,
       );
-    }
-
     const mitm = await resolveMitmDump(REPO_ROOT);
     if (!mitm) throw new Error("mitmdump not found — run 'make setup' (vendors python-venv)");
 
@@ -630,42 +763,18 @@ export async function handleNetCapture(args: NetCaptureArgs) {
     try {
       await ensureRoot(serial);
       rooted = true;
-    } catch (error) {
-      warnings.push(`device root/profile skipped: ${errorMessage(error)}`);
+    } catch (e) {
+      warnings.push(`device root/profile skipped: ${errorMessage(e)}`);
     }
 
     const sessionId = randomUUID();
     const har = join(tmpdir(), `android-mcp-mitm-${sessionId}.har`);
     const log = `${har}.log`;
-    const appliedProxy = `${EMULATOR_HOST_ALIAS}:${port}`;
-
-    const fd = openSync(log, "a");
-    let child: ReturnType<typeof spawnManaged> | undefined;
-    let pid: number | undefined;
-    try {
-      child = spawnManaged(mitm, ["-p", String(port), "--set", `hardump=${har}`], {
-        detached: true,
-        stdio: ["ignore", fd, fd],
-      });
-      pid = await child.waitForSpawn();
-    } finally {
-      closeSync(fd);
-    }
-    if (!pid) throw new Error("failed to spawn mitmdump");
-
-    await sleep(500);
-    if (!pidRunning(pid)) {
-      let tail = "";
-      try {
-        tail = (await readFile(log, "utf8")).trim().split("\n").slice(-5).join("\n");
-      } catch {
-        // No log; the generic message below is enough.
-      }
-      throw new Error(
-        `mitmdump exited immediately (port ${port} already in use?): ${tail || "no output"}`,
-      );
-    }
-
+    const transport: CaptureTransport = isEmulatorSerial(serial) ? "emulator" : "physical";
+    const reverse = transport === "physical" ? { spec: `tcp:${port}` } : undefined;
+    const appliedProxy =
+      transport === "emulator" ? `${EMULATOR_HOST_ALIAS}:${port}` : `127.0.0.1:${port}`;
+    const { child, pid } = await spawnMitmdump(mitm, port, har, log);
     const info = await captureProcessInfo(pid);
     const now = Date.now();
     const session: CaptureSession = {
@@ -674,6 +783,8 @@ export async function handleNetCapture(args: NetCaptureArgs) {
       serial,
       originalProxy: original.setting,
       appliedProxy,
+      transport,
+      ...(reverse ? { reverse } : {}),
       pid,
       processStart: info.start,
       port,
@@ -682,64 +793,17 @@ export async function handleNetCapture(args: NetCaptureArgs) {
       startedAt: new Date(now).toISOString(),
       expiresAt: new Date(now + durationSec * 1000).toISOString(),
     };
-
     try {
       await writeCaptureState(session);
     } catch (e) {
       await stopSpawnedChild(child);
       throw e;
     }
-
-    let caInstalled: string | null = null;
-    if (rooted) {
-      if (!(await fileExists(MITM_CA_PATH))) {
-        warnings.push(`mitmproxy CA was not created at ${MITM_CA_PATH}`);
-      } else {
-        caInstalled = await installMitmCa(serial, warnings);
-      }
-    }
-
-    const setError = await applyDeviceProxy(serial, appliedProxy);
-    if (setError) {
-      await stopSpawnedChild(child);
-      const restoreError = await restoreDeviceProxy(serial, original.setting);
-      let message =
-        `failed to set device HTTP proxy: ${setError} — ` +
-        `check 'adb devices' and that the device is rooted`;
-      if (restoreError) {
-        const recordWarning = await recordRecoveryFailure(session, restoreError);
-        message +=
-          `\nstatus=recovery-required\ndevice=${serial}\n` +
-          `failed to restore the original proxy: ${restoreError}\n` +
-          `run manually: ${manualProxyCommand(serial, original.setting)}`;
-        if (recordWarning) message += `\nwarning: ${recordWarning}`;
-      } else {
-        await removeCaptureState(session.sessionId);
-      }
-      throw new Error(message);
-    }
-
+    const caInstalled = await installCaptureCa(serial, rooted, warnings);
+    await installReverseOrThrow(session, port, child);
+    await applyProxyOrThrow(session, child);
     scheduleAutoStop(session);
-
-    const details = [
-      `proxy set to ${appliedProxy} (emulator host alias; on a physical ` +
-        `device use 'adb reverse tcp:${port} tcp:${port}' with http_proxy 127.0.0.1:${port})`,
-      ...(caInstalled
-        ? [`CA installed at ${caInstalled}`]
-        : rooted
-          ? [
-              "CA not installed; on API 34+ the system CA store lives in the Conscrypt APEX, so system-trust install may fail — see docs/troubleshooting.md (APEX overlay/Magisk)",
-            ]
-          : [
-              "device not rooted; system CA not installed (a rootable google_apis image is required)",
-            ]),
-      `auto-stop at ${session.expiresAt} (in ${durationSec}s) — the HAR is flushed when mitmdump exits`,
-      "if this MCP process exits, the persisted session is recovered on the next start or server startup: " +
-        `the owned mitmdump is stopped and ${serial} is restored to ` +
-        (original.setting.kind === "unset" ? "an unset proxy" : `'${original.setting.value}'`),
-      ...warnings.map((w) => `warning: ${w}`),
-    ];
-
+    const details = buildStartDetails(session, caInstalled, rooted, durationSec, warnings);
     return {
       content: [
         {
@@ -751,6 +815,17 @@ export async function handleNetCapture(args: NetCaptureArgs) {
       ],
     };
   });
+}
+
+export async function handleNetCapture(args: NetCaptureArgs) {
+  if (args.action === "stop") return stopCapture(args);
+  const port = args.port ?? 8080;
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new Error(`invalid port ${port}: expected an integer in 1..65535`);
+  const durationSec = args.durationSec ?? 30;
+  if (!Number.isFinite(durationSec) || durationSec <= 0 || durationSec > 86400)
+    throw new Error(`invalid durationSec ${durationSec}: expected a number in 1..86400 seconds`);
+  return startCapture(args, port, durationSec);
 }
 
 // --- recovery ---------------------------------------------------------------
