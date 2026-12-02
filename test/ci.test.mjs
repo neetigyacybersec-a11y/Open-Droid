@@ -270,11 +270,32 @@ test('CodeQL covers JS/TS, Java/Kotlin and Actions with least privilege (issue 1
   assert.ok(start >= 0, 'codeql job must exist');
   const codeql = ci.slice(start, ci.indexOf('\n  static-analysis:'));
 
+  for (const lang of ['javascript-typescript', 'java-kotlin', 'actions']) {
+    assert.ok(codeql.includes(`language: ${lang}`), `${lang} must be analyzed by CodeQL`);
+  }
+  // Java/Kotlin in this repo is Kotlin-only across 4 independent Gradle builds
+  // with no wrapper; CodeQL none-mode for java-kotlin "analyzes Java only", so
+  // that leg is traced via manual build. JS/TS and Actions stay source-only.
   assert.ok(
-    codeql.includes('language: [javascript-typescript, java-kotlin, actions]'),
-    'all three required languages must be in the matrix',
+    codeql.includes('language: java-kotlin') && codeql.includes('build-mode: manual'),
+    'java-kotlin must use manual build mode so Kotlin sources are traced',
   );
-  assert.ok(codeql.includes('build-mode: none'), 'no-build mode must keep CI off Gradle autobuild');
+  assert.ok(
+    codeql.includes('language: javascript-typescript') && codeql.includes('build-mode: none'),
+    'javascript-typescript must use source-only build mode',
+  );
+  assert.ok(
+    codeql.includes('language: actions') && codeql.includes("build-mode: 'none'"),
+    'actions must use source-only build mode',
+  );
+  for (const dir of [
+    'examples/hello-compose',
+    'examples/packs-reference',
+    'examples/vuln-app',
+    'templates/compose-starter',
+  ]) {
+    assert.ok(codeql.includes(dir), `java-kotlin manual build must compile ${dir}`);
+  }
   assert.match(
     codeql,
     /uses: github\/codeql-action\/init@[0-9a-f]{40} # v\d+/,
