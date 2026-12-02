@@ -149,7 +149,8 @@ test('workflows declare least-privilege permissions (issue 72)', () => {
 });
 
 test('third-party actions are pinned to full commit SHAs (issue 72)', () => {
-  for (const wf of [ci, rel]) {
+  const audit = readFileSync(path.join(REPO, '.github/workflows/dependency-audit.yml'), 'utf8');
+  for (const wf of [ci, rel, audit]) {
     for (const m of wf.matchAll(/uses:\s*(\S+)/g)) {
       const ref = m[1];
       assert.match(ref, /@[0-9a-f]{40}( # v\d.*)?$/, `action must be SHA-pinned, got: ${ref}`);
