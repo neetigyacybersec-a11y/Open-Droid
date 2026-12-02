@@ -30,13 +30,15 @@ function run(args, opts = {}) {
   });
 }
 
-function fakeNpmEnv(auditJson) {
-  return { DEPENDENCY_AUDIT_NPM_AUDIT_JSON: JSON.stringify(auditJson) };
+function fakeNpmArgs(dir, auditJson) {
+  const file = join(dir, "npm-audit.json");
+  writeFileSync(file, JSON.stringify(auditJson));
+  return ["--npm-audit-json", file];
 }
 
 test("dependency audit reports npm findings and never marks unavailable as pass", () => {
   const dir = mkRepo();
-  const fake = fakeNpmEnv({
+  const npmArgs = fakeNpmArgs(dir, {
     metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 1, critical: 0, total: 1 } },
     vulnerabilities: {
       "bad-pkg": {
@@ -50,10 +52,7 @@ test("dependency audit reports npm findings and never marks unavailable as pass"
   });
   const outJson = join(dir, "out.json");
   const outMd = join(dir, "out.md");
-  const r = run(["--format", "json", "--output", outJson, "--summary", outMd, "--strict"], {
-    cwd: dir,
-    env: fake,
-  });
+  const r = run(["--format", "json", "--output", outJson, "--summary", outMd, "--strict", ...npmArgs], { cwd: dir });
   assert.notEqual(r.status, 0, "unwaived high finding must fail strict mode");
   const report = JSON.parse(readFileSync(outJson, "utf8"));
   assert.equal(report.summary.counts.high, 1);
@@ -75,7 +74,7 @@ test("dependency audit reports npm findings and never marks unavailable as pass"
 
 test("dependency audit waivers require owner/rationale/expiry and expire", () => {
   const dir = mkRepo();
-  const fake = fakeNpmEnv({
+  const npmArgs = fakeNpmArgs(dir, {
     metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 1, critical: 0, total: 1 } },
     vulnerabilities: {
       "bad-pkg": { severity: "high", isDirect: false, range: "1.0.0", fixAvailable: false, via: [{ title: "Bad", url: "https://example.test/GHSA-2" }] },
@@ -98,10 +97,7 @@ test("dependency audit waivers require owner/rationale/expiry and expire", () =>
       ],
     }),
   );
-  let r = run(["--format", "json", "--waivers", waivers, "--strict"], {
-    cwd: dir,
-    env: fake,
-  });
+  let r = run(["--format", "json", "--waivers", waivers, "--strict", ...npmArgs], { cwd: dir });
   // strict fails on unavailable gradle surface? no, we changed strict to only fail on unwaived high/critical/waiverErrors.
   // but gradle unavailable makes status unavailable; strict should still pass if no unwaived high.
   const waivedReport = JSON.parse(r.stdout);
@@ -123,19 +119,13 @@ test("dependency audit waivers require owner/rationale/expiry and expire", () =>
       ],
     }),
   );
-  r = run(["--format", "json", "--waivers", waivers, "--strict"], {
-    cwd: dir,
-    env: fake,
-  });
+  r = run(["--format", "json", "--waivers", waivers, "--strict", ...npmArgs], { cwd: dir });
   assert.notEqual(r.status, 0);
   const expiredReport = JSON.parse(r.stdout);
   assert.equal(expiredReport.findings[0].waived, false);
 
   writeFileSync(waivers, JSON.stringify({ waivers: [{ id: "bad", package: "x" }] }));
-  r = run(["--format", "json", "--waivers", waivers, "--strict"], {
-    cwd: dir,
-    env: fake,
-  });
+  r = run(["--format", "json", "--waivers", waivers, "--strict", ...npmArgs], { cwd: dir });
   assert.notEqual(r.status, 0);
   const bad = JSON.parse(r.stdout);
   assert.ok(bad.waiverErrors.length > 0);
@@ -144,8 +134,8 @@ test("dependency audit waivers require owner/rationale/expiry and expire", () =>
 
 test("dependency audit reports container base image inventory and marks deep scan out of scope", () => {
   const dir = mkRepo();
-  const fake = fakeNpmEnv({ metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 } }, vulnerabilities: {} });
-  const r = run(["--format", "json"], { cwd: dir, env: fake });
+  const npmArgs = fakeNpmArgs(dir, { metadata: { vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 } }, vulnerabilities: {} });
+  const r = run(["--format", "json", ...npmArgs], { cwd: dir });
   const report = JSON.parse(r.stdout);
   const container = report.surfaces.find((s) => s.surface === "container");
   assert.equal(container.status, "unknown");

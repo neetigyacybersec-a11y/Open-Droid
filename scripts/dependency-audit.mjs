@@ -90,16 +90,21 @@ function waiverFor(waivers, finding, nowMs) {
   );
 }
 
-function summarizeNpm(cwd) {
-  const injected = process.env.DEPENDENCY_AUDIT_NPM_AUDIT_JSON;
-  const parsed = injected
-    ? readJsonFromText(injected)
-    : readJsonFromText(run("npm", ["audit", "--json", "--package-lock-only", "--ignore-scripts"], { cwd, timeout: 180_000 }).stdout ?? "");
+function summarizeNpm(cwd, opts = {}) {
+  const injected = opts.npmAuditJson ?? process.env.DEPENDENCY_AUDIT_NPM_AUDIT_JSON;
+  let raw = injected;
+  let err = "";
+  if (!raw) {
+    const r = run("npm", ["audit", "--json", "--package-lock-only", "--ignore-scripts"], { cwd, timeout: 180_000 });
+    raw = r.stdout ?? "";
+    err = (r.stderr || r.stdout || "no output").slice(0, 300);
+  }
+  const parsed = readJsonFromText(raw);
   if (!parsed) {
     return {
       surface: "npm",
       status: "unavailable",
-      reason: `npm audit returned no usable JSON: ${(r.stderr || r.stdout || "no output").slice(0, 300)}`,
+      reason: `npm audit returned no usable JSON: ${err || "injected JSON was not parseable"}`,
       findings: [],
       metadata: null,
     };
@@ -223,7 +228,7 @@ export function buildReport(opts = {}) {
   const nowMs = opts.nowMs ?? Date.now();
   const waiversPath = opts.waivers ?? path.join(cwd, DEFAULT_WAIVERS);
   const { waivers, errors: waiverErrors } = loadWaivers(waiversPath);
-  const surfaces = [summarizeNpm(cwd), summarizeGradle(cwd), summarizeContainer(cwd)];
+  const surfaces = [summarizeNpm(cwd, opts), summarizeGradle(cwd), summarizeContainer(cwd)];
   const findings = surfaces.flatMap((s) => s.findings).map((f) => {
     const w = waiverFor(waivers, f, nowMs);
     return w
@@ -283,13 +288,14 @@ export function renderMarkdown(report) {
 }
 
 function parseArgs(argv) {
-  const opts = { format: "markdown", output: "", summary: "", waivers: DEFAULT_WAIVERS, strict: false };
+  const opts = { format: "markdown", output: "", summary: "", waivers: DEFAULT_WAIVERS, strict: false, npmAuditJson: "" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--format") opts.format = argv[++i] ?? opts.format;
     else if (a === "--output") opts.output = argv[++i] ?? "";
     else if (a === "--summary") opts.summary = argv[++i] ?? "";
     else if (a === "--waivers") opts.waivers = argv[++i] ?? opts.waivers;
+    else if (a === "--npm-audit-json") opts.npmAuditJson = argv[++i] ?? "";
     else if (a === "--strict") opts.strict = true;
     else if (a === "--help" || a === "-h") opts.help = true;
     else throw new Error(`unknown arg: ${a}`);
@@ -303,7 +309,8 @@ export function main(argv = process.argv.slice(2)) {
     process.stdout.write("Usage: node scripts/dependency-audit.mjs [--format json|markdown] [--output file] [--summary file] [--waivers file] [--strict]\n");
     return 0;
   }
-  const report = buildReport({ cwd: process.cwd(), waivers: path.resolve(opts.waivers) });
+  const npmAuditJson = opts.npmAuditJson ? readFileSync(path.resolve(opts.npmAuditJson), "utf8") : "";
+  const report = buildReport({ cwd: process.cwd(), waivers: path.resolve(opts.waivers), npmAuditJson });
   const md = renderMarkdown(report);
   const json = JSON.stringify(report, null, 2) + "\n";
   writeMaybe(opts.output, opts.format === "json" ? json : md);
