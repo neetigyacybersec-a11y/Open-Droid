@@ -91,8 +91,10 @@ function waiverFor(waivers, finding, nowMs) {
 }
 
 function summarizeNpm(cwd) {
-  const r = run("npm", ["audit", "--json", "--package-lock-only", "--ignore-scripts"], { cwd, timeout: 180_000 });
-  const parsed = readJsonFromText(r.stdout ?? "");
+  const injected = process.env.DEPENDENCY_AUDIT_NPM_AUDIT_JSON;
+  const parsed = injected
+    ? readJsonFromText(injected)
+    : readJsonFromText(run("npm", ["audit", "--json", "--package-lock-only", "--ignore-scripts"], { cwd, timeout: 180_000 }).stdout ?? "");
   if (!parsed) {
     return {
       surface: "npm",
