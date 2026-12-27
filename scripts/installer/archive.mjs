@@ -36,8 +36,8 @@ function stripRoot(dir, strip) {
 /** Extract archive into a fresh staging path and return that path. */
 export function extractArchive({ archive, dest, strip = 0, runner = run, platform = process.platform } = {}) {
   const name = basename(archive);
-  // Windows PowerShell 5.1's Expand-Archive -Force calls a .NET Core-only
-  // overload; extract into a fresh path instead.
+  // Windows PowerShell 5.1's Expand-Archive calls an unavailable 3-arg
+  // ExtractToDirectory overload; invoke the stable 2-arg ZipFile API instead.
   const windowsZip = platform === "win32" && /\.zip$/.test(name);
   if (windowsZip) {
     rmSync(dest, { recursive: true, force: true });
@@ -52,7 +52,7 @@ export function extractArchive({ archive, dest, strip = 0, runner = run, platfor
       runner("powershell", [
         "-NoProfile",
         "-Command",
-        `$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '${archive.replace(/'/g, "''")}' -DestinationPath '${dest.replace(/'/g, "''")}'`,
+        `$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('${archive.replace(/'/g, "''")}', '${dest.replace(/'/g, "''")}')`,
       ]);
     } else {
       runner("unzip", ["-q", "-o", archive, "-d", dest]);

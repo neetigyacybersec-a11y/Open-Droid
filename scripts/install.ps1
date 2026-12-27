@@ -48,7 +48,8 @@ if ($cmd -and [int]((& node --version) -replace '^v' -split '\.')[0] -ge [int]$P
     $Actual = (Get-FileHash -Algorithm SHA256 $Zip).Hash.ToLowerInvariant()
     if ($Sha -ne $Actual) { Remove-Item $Zip -Force; throw "Node checksum mismatch: $Actual" }
     if (Test-Path $Install) { Remove-Item -Recurse -Force $Install }
-    Expand-Archive -LiteralPath $Zip -DestinationPath $Install
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Install)
     Remove-Item $Zip -Force
   }
   $NodeExe = Join-Path $NodeHome 'node.exe'
