@@ -10,6 +10,7 @@ import {
   runPrLifecycle,
 } from "../scripts/installer-lifecycle.mjs";
 import { stageInterruption, verifyRecovery } from "../scripts/clean-host-stage.mjs";
+import { extractArchive } from "../scripts/installer/archive.mjs";
 
 test("host support reports unsupported operating systems and architectures explicitly", () => {
   assert.equal(hostSupport("linux", "x64").supported, true);
@@ -55,7 +56,29 @@ test("clean-host interruption staging leaves a recoverable state", () => {
     const verified = verifyRecovery(root);
     assert.equal(verified.ok, true);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test("Windows ZIP extraction avoids the PowerShell 5.1 -Force overload bug", () => {
+  const root = mkdtempSync(join(tmpdir(), "archive-win32-"));
+  try {
+    const archive = join(root, "fixture.zip");
+    writeFileSync(archive, buildFixtureZip({ "a.txt": "hello" }));
+    const dest = join(root, "staged");
+    const calls = [];
+    extractArchive({
+      archive,
+      dest,
+      platform: "win32",
+      runner: (command, args) => calls.push({ command, args }),
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].command, "powershell");
+    assert.match(calls[0].args.join(" "), /Expand-Archive/);
+    assert.doesNotMatch(calls[0].args.join(" "), /-Force/);
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
@@ -87,6 +110,6 @@ test("installer lifecycle covers install, doctor, registration, update, rollback
       assert.ok(stages.includes(stage), `lifecycle must cover ${stage}`);
     }
   } finally {
-    rmSync(workspace, { recursive: true, force: true });
+    rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });

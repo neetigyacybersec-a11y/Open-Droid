@@ -10,7 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: "utf8", ...options });
@@ -35,8 +35,16 @@ function stripRoot(dir, strip) {
 
 /** Extract archive into a fresh staging path and return that path. */
 export function extractArchive({ archive, dest, strip = 0, runner = run, platform = process.platform } = {}) {
-  mkdirSync(dest, { recursive: true });
   const name = basename(archive);
+  // Windows PowerShell 5.1's Expand-Archive -Force calls a .NET Core-only
+  // overload; extract into a fresh path instead.
+  const windowsZip = platform === "win32" && /\.zip$/.test(name);
+  if (windowsZip) {
+    rmSync(dest, { recursive: true, force: true });
+    mkdirSync(dirname(dest), { recursive: true });
+  } else {
+    mkdirSync(dest, { recursive: true });
+  }
   if (/\.tar\.gz$|\.tgz$/.test(name)) {
     runner("tar", ["-xzf", archive, "-C", dest]);
   } else if (/\.zip$/.test(name)) {
@@ -44,7 +52,7 @@ export function extractArchive({ archive, dest, strip = 0, runner = run, platfor
       runner("powershell", [
         "-NoProfile",
         "-Command",
-        `$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '${archive.replace(/'/g, "''")}' -DestinationPath '${dest.replace(/'/g, "''")}' -Force`,
+        `$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '${archive.replace(/'/g, "''")}' -DestinationPath '${dest.replace(/'/g, "''")}'`,
       ]);
     } else {
       runner("unzip", ["-q", "-o", archive, "-d", dest]);

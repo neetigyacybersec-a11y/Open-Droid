@@ -33,8 +33,8 @@ jobs:
           base="$RUNNER_TEMP/Open Droid 候选"
           rm -rf "$base"
           mkdir -p "$base"
-          git archive --format=tar.gz --prefix=open-droid/ -o "$RUNNER_TEMP/candidate.tar.gz" HEAD
-          tar -xzf "$RUNNER_TEMP/candidate.tar.gz" -C "$base"
+          git archive --format=tar --prefix=open-droid/ -o "$RUNNER_TEMP/candidate.tar" HEAD
+          tar -xf "$RUNNER_TEMP/candidate.tar" -C "$base"
           echo "CLEAN_ROOT=$base/open-droid" >> "$GITHUB_ENV"
           echo "REPORTS=$reports" >> "$GITHUB_ENV"
       - name: Build candidate release artifact and extract (Windows)
@@ -47,9 +47,9 @@ jobs:
           $base = Join-Path $env:RUNNER_TEMP 'Open Droid 候选'
           if (Test-Path $base) { Remove-Item -Recurse -Force $base }
           New-Item -ItemType Directory -Force -Path $base | Out-Null
-          git archive --format=tar.gz --prefix=open-droid/ -o "$env:RUNNER_TEMP\candidate.tar.gz" HEAD
+          git archive --format=tar --prefix=open-droid/ -o "$env:RUNNER_TEMP\candidate.tar" HEAD
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          tar -xzf "$env:RUNNER_TEMP\candidate.tar.gz" -C $base
+          tar -xf "$env:RUNNER_TEMP\candidate.tar" -C $base
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Add-Content -Path $env:GITHUB_ENV -Encoding utf8 -Value "CLEAN_ROOT=$base\open-droid"
           Add-Content -Path $env:GITHUB_ENV -Encoding utf8 -Value "REPORTS=$reports"

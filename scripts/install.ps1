@@ -35,18 +35,20 @@ if ($cmd -and [int]((& node --version) -replace '^v' -split '\.')[0] -ge [int]$P
   $NodeExe = $cmd.Source
 } else {
   $Install = Join-Path $Root '.toolchain/node'
+  $Cache = Join-Path $Root '.toolchain/.install-cache'
   $NodeDir = "node-v$NodeVersion-win-$NodeArch"
   $NodeHome = Join-Path $Install $NodeDir
   if (-not (Test-Path (Join-Path $NodeHome 'node.exe'))) {
-    New-Item -ItemType Directory -Force -Path $Install | Out-Null
+    New-Item -ItemType Directory -Force -Path $Cache | Out-Null
     $ZipName = "$NodeDir.zip"
-    $Zip = Join-Path $Install $ZipName
+    $Zip = Join-Path $Cache $ZipName
     Invoke-WebRequest -Uri "https://nodejs.org/dist/v$NodeVersion/$ZipName" -OutFile $Zip
     $Sha = (Invoke-WebRequest -Uri "https://nodejs.org/dist/v$NodeVersion/SHASUMS256.txt").Content |
       Select-String $ZipName | ForEach-Object { ($_ -split '\s+')[0] }
     $Actual = (Get-FileHash -Algorithm SHA256 $Zip).Hash.ToLowerInvariant()
     if ($Sha -ne $Actual) { Remove-Item $Zip -Force; throw "Node checksum mismatch: $Actual" }
-    Expand-Archive -LiteralPath $Zip -DestinationPath $Install -Force
+    if (Test-Path $Install) { Remove-Item -Recurse -Force $Install }
+    Expand-Archive -LiteralPath $Zip -DestinationPath $Install
     Remove-Item $Zip -Force
   }
   $NodeExe = Join-Path $NodeHome 'node.exe'

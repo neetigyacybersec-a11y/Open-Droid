@@ -52,5 +52,6 @@ if [ -z "$NODE_BIN" ]; then
   fi
   NODE_BIN="$DEST/$NODE_DIR/bin/node"
 fi
-export PATH="$(dirname "$NODE_BIN"):$PATH"
+NODE_BIN_DIR="$(dirname "$NODE_BIN")"
+export PATH="$NODE_BIN_DIR:$PATH"
 exec "$NODE_BIN" "$ROOT/scripts/install.mjs" "$@"

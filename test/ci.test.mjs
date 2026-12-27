@@ -417,7 +417,7 @@ test('real-download clean-host lane runs only on schedule/manual dispatch (issue
   }
   assert.match(clean, /[\\/]scripts[\\/]install\.sh"\s+--profile core --yes/, 'Linux/macOS must use install.sh');
   assert.match(clean, /[\\/]scripts[\\/]install\.ps1"\s+-Profile core -Yes/, 'Windows must use native PowerShell');
-  assert.match(clean, /git archive --format=tar\.gz/, 'clean-host runs from a candidate release artifact');
+  assert.match(clean, /git archive --format=tar /, 'clean-host runs from a candidate release artifact');
   assert.match(clean, /scripts\/doctor-json\.mjs/, 'clean-host install must be checked by doctor');
   assert.match(clean, /doctor-01-install\.json/, 'doctor report from install must be preserved');
   assert.match(clean, /clean-host-stage\.mjs/, 'staged interruption must be exercised');

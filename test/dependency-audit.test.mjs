@@ -69,7 +69,7 @@ test("dependency audit reports npm findings and never marks unavailable as pass"
   // Gradle fixtures absent in this temp dir -> unavailable, never pass.
   const gradle = report.surfaces.find((s) => s.surface === "gradle");
   assert.equal(gradle.status, "unavailable");
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 test("dependency audit waivers require owner/rationale/expiry and expire", () => {
@@ -130,7 +130,7 @@ test("dependency audit waivers require owner/rationale/expiry and expire", () =>
   assert.notEqual(r.status, 0);
   const bad = JSON.parse(r.stdout);
   assert.ok(bad.waiverErrors.length > 0);
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 test("dependency audit reports container base image inventory and marks deep scan out of scope", () => {
@@ -144,5 +144,5 @@ test("dependency audit reports container base image inventory and marks deep sca
   assert.match(container.reason, /out of scope/i);
   assert.ok(container.images.includes("eclipse-temurin:21-jdk"));
   assert.notEqual(report.status, "pass");
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
