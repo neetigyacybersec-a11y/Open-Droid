@@ -12,6 +12,9 @@ param(
   [Parameter(ValueFromRemainingArguments = $true)] [string[]]$Rest = @()
 )
 $ErrorActionPreference = 'Stop'
+if ($PSVersionTable.Platform -and $PSVersionTable.Platform -ne 'Win32NT') {
+  throw "unsupported operating system: $($PSVersionTable.OS) (install.ps1 supports Windows only; use scripts/install.sh on Linux/macOS)"
+}
 $Root = Split-Path -Parent $PSScriptRoot
 $Pins = @{}
 Get-Content (Join-Path $Root 'versions.env') | ForEach-Object {
@@ -20,19 +23,27 @@ Get-Content (Join-Path $Root 'versions.env') | ForEach-Object {
 $NodeVersion = $Pins['NODE_VERSION']
 if (-not $NodeVersion) { throw 'NODE_VERSION missing from versions.env' }
 
+$ArchName = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+$NodeArch = switch ($ArchName) {
+  'X64' { 'x64' }
+  'Arm64' { 'arm64' }
+  default { throw "unsupported architecture: $ArchName (supported: x64, arm64)" }
+}
 $NodeExe = 'node'
 $cmd = Get-Command node -ErrorAction SilentlyContinue
 if ($cmd -and [int]((& node --version) -replace '^v' -split '\.')[0] -ge [int]$Pins['NODE_MAJOR']) {
   $NodeExe = $cmd.Source
 } else {
   $Install = Join-Path $Root '.toolchain/node'
-  $NodeHome = Join-Path $Install "node-v$NodeVersion-win-x64"
+  $NodeDir = "node-v$NodeVersion-win-$NodeArch"
+  $NodeHome = Join-Path $Install $NodeDir
   if (-not (Test-Path (Join-Path $NodeHome 'node.exe'))) {
     New-Item -ItemType Directory -Force -Path $Install | Out-Null
-    $Zip = Join-Path $Install "node-v$NodeVersion-win-x64.zip"
-    Invoke-WebRequest -Uri "https://nodejs.org/dist/v$NodeVersion/node-v$NodeVersion-win-x64.zip" -OutFile $Zip
+    $ZipName = "$NodeDir.zip"
+    $Zip = Join-Path $Install $ZipName
+    Invoke-WebRequest -Uri "https://nodejs.org/dist/v$NodeVersion/$ZipName" -OutFile $Zip
     $Sha = (Invoke-WebRequest -Uri "https://nodejs.org/dist/v$NodeVersion/SHASUMS256.txt").Content |
-      Select-String "node-v$NodeVersion-win-x64.zip" | ForEach-Object { ($_ -split '\s+')[0] }
+      Select-String $ZipName | ForEach-Object { ($_ -split '\s+')[0] }
     $Actual = (Get-FileHash -Algorithm SHA256 $Zip).Hash.ToLowerInvariant()
     if ($Sha -ne $Actual) { Remove-Item $Zip -Force; throw "Node checksum mismatch: $Actual" }
     Expand-Archive -LiteralPath $Zip -DestinationPath $Install -Force

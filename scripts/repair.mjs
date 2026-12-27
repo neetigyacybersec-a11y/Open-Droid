@@ -74,7 +74,7 @@ export async function runRepair({
         await install({
           profile: "custom",
           capabilities: ["no-core", stage.component],
-          root: resolve(REPO, ".toolchain"),
+          root: REPO,
         });
       } else if (stage.stage === "build") {
         exec(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "build"]);

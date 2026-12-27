@@ -103,7 +103,7 @@ test("confirmed import uses the normal installer with the reviewed pins", async 
   assert.equal(seen.profile, "full");
   assert.equal(seen.pins.GRADLE_VERSION, "8.10.2");
   assert.deepEqual(seen.capabilities.sort(), ["frida", "gradle"]);
-  assert.equal(seen.root, installRoot);
+  assert.equal(seen.root, root);
 });
 
 test("profileDiff is symmetric for unchanged profiles", () => {

@@ -489,6 +489,31 @@ jobs:
           $bad = @($findings | Where-Object { $_.Severity -in 'Error', 'Warning' })
           if ($bad.Count -gt 0) { Write-Error "PSScriptAnalyzer: $($bad.Count) error/warning finding(s)"; exit 1 }
 
+  # ISSUE-159: deterministic installer lifecycle on every supported host using
+  # isolated temp dirs and fixture downloads. Real downloads run only in
+  # clean-host-install.yml on schedule/manual dispatch, never on PRs.
+  installer-lifecycle:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Deterministic lifecycle (spaces, Unicode, failure and recovery)
+        run: node scripts/installer-lifecycle.mjs
+      - name: Native entry point dry-run (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: bash scripts/install.sh --dry-run
+      - name: Native entry point dry-run (Windows PowerShell)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/install.ps1 -DryRun
+
   # Stable aggregate required check for branch protection (#98). It runs for
   # every PR even when an upstream job fails, so a missing/non-green required
   # job cannot masquerade as success.
@@ -505,6 +530,7 @@ jobs:
       - dependency-review
       - codeql
       - static-analysis
+      - installer-lifecycle
     steps:
       - name: Verify every required job succeeded
         env:

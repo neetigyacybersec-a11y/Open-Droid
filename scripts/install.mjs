@@ -4,7 +4,7 @@
 // PowerShell and POSIX bootstraps download a pinned Node if needed.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, delimiter, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { extractArchive, extractXz } from "./installer/archive.mjs";
 import { resolveJdk } from "./installer/jdk.mjs";
@@ -32,6 +32,8 @@ function defaultExec(command, args, options = {}) {
     env: options.env ?? process.env,
     stdio: options.stdio ?? "inherit",
     input: options.input,
+    // Windows .bat/.cmd shims (sdkmanager.bat, npm.cmd) require a shell.
+    shell: process.platform === "win32" && /\.(?:bat|cmd)$/i.test(command),
   });
   if (result.status !== 0) {
     throw new Error(`${command} ${args.join(" ")} failed (exit ${result.status})`);
@@ -62,7 +64,12 @@ async function installJdk(component, context) {
   if (majorOf(probe) >= Number(component.min)) {
     return { version: probe.trim().split("\n")[0], reused: true };
   }
-  const jdk = await resolveJdk({ major: Number(component.min), fetchImpl: context.fetchImpl });
+  const jdk = await resolveJdk({
+    major: Number(component.min),
+    fetchImpl: context.fetchImpl,
+    platform: context.platform,
+    arch: context.arch,
+  });
   const cache = join(root, ".install-cache", "jdk");
   const archive = join(cache, basename(new URL(jdk.url).pathname));
   if (!(existsSync(archive) && digestFile(archive) === jdk.sha256)) {
@@ -70,15 +77,17 @@ async function installJdk(component, context) {
   }
   const staged = join(root, STAGING, "jdk");
   extractArchive({ archive, dest: staged, strip: 1 });
-  activateComponent(root, "java", staged, component.path);
+  activateComponent(root, "java", staged, installRelativePath(component.path));
   return { version: jdk.version, reused: false, sha256: jdk.sha256, url: jdk.url };
 }
 
 /** Install the SDK natively (no shell) via the versioned command-line tools. */
 async function installSdk(component, context) {
-  const { root, exec, fetchImpl, previous } = context;
+  const { root, exec, fetchImpl, previous, platform } = context;
   const cache = join(root, ".install-cache", "android-sdk");
-  const url = `https://dl.google.com/android/repository/commandlinetools-linux-${component.cmdlineToolsVersion}_latest.zip`;
+  const osName = { linux: "linux", darwin: "mac", win32: "win" }[platform];
+  if (!osName) throw new Error(`unsupported platform for Android SDK: ${platform}`);
+  const url = `https://dl.google.com/android/repository/commandlinetools-${osName}-${component.cmdlineToolsVersion}_latest.zip`;
   const archive = join(cache, basename(url));
   // Google publishes no digest. Pin the first verified download in the
   // manifest; later installs refuse a changed artifact.
@@ -99,8 +108,13 @@ async function installSdk(component, context) {
   extractArchive({ archive, dest: staged, strip: 0 });
   const tools = join(staged, "cmdline-tools", "latest", "bin");
   const sdkRoot = join(staged, "sdk");
-  const manager = process.platform === "win32" ? "sdkmanager.bat" : "sdkmanager";
+  const manager = platform === "win32" ? "sdkmanager.bat" : "sdkmanager";
   const env = { ...process.env, ANDROID_HOME: sdkRoot, ANDROID_SDK_ROOT: sdkRoot };
+  const jdkBin = join(root, "jdk", "bin");
+  if (existsSync(jdkBin)) {
+    const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+    env[pathKey] = `${jdkBin}${delimiter}${env[pathKey] ?? ""}`;
+  }
   exec(join(tools, manager), ["--licenses", `--sdk_root=${sdkRoot}`], {
     env,
     input: `${"y\n".repeat(40)}`,
@@ -113,7 +127,7 @@ async function installSdk(component, context) {
     `platforms;${component.platform}`,
     `build-tools;${component.buildTools}`,
   ], { env });
-  activateComponent(root, "android-sdk", staged, component.path);
+  activateComponent(root, "android-sdk", staged, installRelativePath(component.path));
   return { version: component.cmdlineToolsVersion, reused: false, sha256 };
 }
 
@@ -142,7 +156,7 @@ async function installComponent(component, context) {
   if (component.kind === "venv") {
     exec("python3", ["-m", "venv", staged]);
     exec(join(staged, "bin", "python"), ["-m", "pip", "install", "--quiet", ...component.packages]);
-    activateComponent(root, component.id, staged, component.path);
+    activateComponent(root, component.id, staged, installRelativePath(component.path));
     return { version: component.version, reused: false };
   }
   if (component.kind === "download") {
@@ -153,7 +167,7 @@ async function installComponent(component, context) {
     else await downloadArtifact({ url, sha256: component.sha256, dest: archive, fetchImpl });
     extractArchive({ archive, dest: staged, strip: component.strip ?? 0 });
     const source = component.archive === "copy" ? join(staged, basename(archive)) : staged;
-    activateComponent(root, component.id, source, component.path);
+    activateComponent(root, component.id, source, installRelativePath(component.path));
     return { version: component.version, reused, sha256: digestFile(archive) };
   }
   if (component.kind === "download-set") {
@@ -165,14 +179,14 @@ async function installComponent(component, context) {
       const name = basename(new URL(asset.url).pathname).replace(/\.xz$/, "");
       extractXz({ archive, dest: join(staged, name) });
     }
-    activateComponent(root, component.id, staged, component.path);
+    activateComponent(root, component.id, staged, installRelativePath(component.path));
     return { version: component.version, reused: false };
   }
   if (component.kind === "external") {
     return { version: component.version, reused: false, setup: component.setup };
   }
   if (component.kind === "managed") {
-    if (process.platform === "win32") {
+    if (context.platform === "win32") {
       return { version: null, reused: false, unavailable: "managed setup needs a POSIX shell" };
     }
     exec("bash", [join(REPO, "scripts", "setup.sh")], { cwd: REPO });
@@ -181,9 +195,15 @@ async function installComponent(component, context) {
   return { version: null, reused: false, unavailable: `unsupported component kind: ${component.kind}` };
 }
 
-/** Resolve, apply and record one install transaction. */
+
+/** Catalog paths are repo-relative; transactions own state under .toolchain/. */
+function installRelativePath(path) {
+  return path.startsWith(".toolchain/") ? path.slice(".toolchain/".length) : path;
+}
+
+/** Resolve, apply and record one install transaction under <root>/.toolchain. */
 export async function runInstall({
-  root = resolve(REPO, ".toolchain"),
+  root = REPO,
   profile = "core",
   capabilities = [],
   dryRun = false,
@@ -193,29 +213,33 @@ export async function runInstall({
   fetchImpl = globalThis.fetch,
   pins = readPins(REPO),
   platform = process.platform,
+  arch = process.arch,
 } = {}) {
+  const installRoot = join(root, ".toolchain");
   const plan = resolvePlan({ profile, capabilities, root, pins, platform });
   if (dryRun) return { plan, changed: false, components: {} };
   requiredAvailable(plan);
-  const previous = readManifest(root);
-  const lock = new InstallLock(root);
+  const previous = readManifest(installRoot);
+  const lock = new InstallLock(installRoot);
   lock.acquire();
   try {
-    const recovery = recoverInstallation(root);
+    const recovery = recoverInstallation(installRoot);
     const estimate = plan.components
       .filter((component) => component.kind === "download" || component.kind === "download-set")
       .reduce((sum) => sum + 600 * 1024 * 1024, 512 * 1024 * 1024);
-    checkDiskSpace(root, estimate);
+    checkDiskSpace(installRoot, estimate);
     const components = {};
     for (const component of plan.components) {
       if (component.status !== "available") continue;
       components[component.id] = await installComponent(component, {
-        root,
+        root: installRoot,
         exec,
         fetchImpl,
         reuseBuilt: reuseBuilt && previous !== null,
         npm,
         previous,
+        platform,
+        arch,
       });
     }
     const manifest = newManifest(plan, { previousProfile: previous?.profile ?? null });
@@ -225,11 +249,11 @@ export async function runInstall({
         { ...entry, ...(components[id] ?? {}) },
       ]),
     );
-    writeManifest(root, manifest);
+    writeManifest(installRoot, manifest);
     return { plan, changed: true, components, recovery, manifest };
   } finally {
     lock.release();
-    rmSync(join(root, STAGING), { recursive: true, force: true });
+    rmSync(join(installRoot, STAGING), { recursive: true, force: true });
   }
 }
 
@@ -251,8 +275,9 @@ const isMain =
   process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 if (isMain) {
   const args = parseArgs(process.argv.slice(2));
-  const result = await runInstall({ ...args, root: args.root ? resolve(args.root) : resolve(REPO, ".toolchain") });
+  const root = args.root ? resolve(args.root) : REPO;
+  const result = await runInstall({ ...args, root });
   console.log(formatPlan(result.plan));
-  if (result.changed) console.log(`install manifest: ${join(result.manifest ? args.root ?? resolve(REPO, ".toolchain") : "", "install-manifest.json")}`);
+  if (result.changed) console.log(`install manifest: ${join(root, ".toolchain", "install-manifest.json")}`);
   else console.log("dry run only; nothing was installed");
 }

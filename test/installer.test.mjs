@@ -114,7 +114,7 @@ test("a clean install writes a manifest; a rerun reuses the verified artifact", 
   assert.equal(fetchImpl.calls(), 1);
   const installed = join(root, ".toolchain/apktool/apktool.jar");
   assert.equal(readFileSync(installed, "utf8"), bytes.toString());
-  const manifest = readManifest(root);
+  const manifest = readManifest(join(root, ".toolchain"));
   assert.equal(manifest.profile, "custom");
   assert.match(manifest.components.apktool.paths[0], /apktool\.jar$/);
   const second = await runInstall(options);

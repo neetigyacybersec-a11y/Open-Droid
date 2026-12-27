@@ -57,6 +57,17 @@ function registrationStatus(repo, env, platform) {
   };
 }
 
+const OWNING_COMPONENT = { aapt2: "android-sdk", mitmdump: "frida" };
+
+function managedExecutable(id, base, platform, pins) {
+  if (id === "java") return join(base, "bin", platform === "win32" ? "java.exe" : "java");
+  if (id === "aapt2") {
+    const exe = platform === "win32" ? "aapt2.exe" : "aapt2";
+    return join(base, "sdk", "build-tools", pins.ANDROID_BUILD_TOOLS ?? "", exe);
+  }
+  return base;
+}
+
 /** Collect a versioned health report. Pure enough to use from tests. */
 export function collectDoctor({
   root = resolve(fileURLToPath(new URL("../../", import.meta.url))),
@@ -78,10 +89,11 @@ export function collectDoctor({
   const capabilities = [];
   const probes = { node: "node", java: "java", gradle: "gradle", aapt2: "aapt2", jadx: "jadx", apktool: "apktool", compose_preview: "compose-preview", android_cli: "android", maestro: "maestro", frida: "frida", mitmdump: "mitmdump" };
   for (const [id, command] of Object.entries(probes)) {
-    const spec = catalog[id] ?? {};
+    const owner = OWNING_COMPONENT[id] ?? id;
+    const spec = catalog[owner] ?? {};
     const onPath = lookup(command, env, platform);
-    const owned = manifest?.components?.[id]?.paths?.[0];
-    const managed = owned ? resolve(target, owned) : null;
+    const owned = manifest?.components?.[owner]?.paths?.[0];
+    const managed = owned ? managedExecutable(id, resolve(repo, owned), platform, pins) : null;
     const managedExists = managed ? existsSync(managed) : false;
     const path = onPath ?? (managedExists ? managed : null);
     let status = "missing";
@@ -91,7 +103,9 @@ export function collectDoctor({
     capabilities.push({
       id,
       label: spec.label ?? id,
-      required: Boolean(manifest?.components?.[id]?.required ?? !spec.optional),
+      required: manifest
+        ? Boolean(manifest.components?.[owner]?.required)
+        : Boolean(!spec.optional),
       status,
       path,
       onPath,

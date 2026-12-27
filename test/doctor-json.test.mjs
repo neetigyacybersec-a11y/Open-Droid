@@ -111,7 +111,7 @@ test("managed executables are found even when absent from PATH", () => {
   writeManifest(installRoot, {
     schema: 1,
     profile: "core",
-    components: { gradle: { required: true, paths: ["bin/gradle"] } },
+    components: { gradle: { required: true, paths: [".toolchain/bin/gradle"] } },
   });
   const report = collectDoctor({ root, installRoot, platform: "linux", lookup: () => null });
   const gradle = report.capabilities.find((c) => c.id === "gradle");
@@ -120,6 +120,33 @@ test("managed executables are found even when absent from PATH", () => {
   assert.equal(gradle.provenance, "managed");
   assert.match(gradle.diagnostic, /not on PATH/);
   assert.ok(report.summary.missing.includes("gradle"));
+});
+
+
+test("managed JDK and Android SDK binaries resolve without PATH", () => {
+  const root = join(work, "managed-sdk-repo");
+  const installRoot = join(root, ".toolchain");
+  mkdirSync(join(installRoot, "jdk", "bin"), { recursive: true });
+  mkdirSync(join(installRoot, "android-sdk", "sdk", "build-tools", "36.0.0"), { recursive: true });
+  writeFileSync(join(installRoot, "jdk", "bin", "java"), "#!/bin/sh\n");
+  writeFileSync(join(installRoot, "android-sdk", "sdk", "build-tools", "36.0.0", "aapt2"), "#!/bin/sh\n");
+  writeFileSync(join(root, "versions.env"), "ANDROID_BUILD_TOOLS=36.0.0\nJAVA_MAJOR=21\n");
+  writeManifest(installRoot, {
+    schema: 1,
+    profile: "core",
+    components: {
+      java: { required: true, paths: [".toolchain/jdk"] },
+      "android-sdk": { required: true, paths: [".toolchain/android-sdk"] },
+    },
+  });
+  const report = collectDoctor({ root, installRoot, platform: "linux", lookup: () => null });
+  const find = (id) => report.capabilities.find((c) => c.id === id);
+  assert.equal(find("java").managed, join(installRoot, "jdk", "bin", "java"));
+  assert.equal(
+    find("aapt2").managed,
+    join(installRoot, "android-sdk", "sdk", "build-tools", "36.0.0", "aapt2"),
+  );
+  assert.equal(find("mitmdump").required, false, "mitmproxy is part of the optional frida capability");
 });
 
 test("a malformed or missing manifest degrades to host-only checks", () => {

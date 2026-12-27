@@ -110,7 +110,7 @@ export async function importProfile({
   const diff = profileDiff(current, imported);
   if (!confirm) return { validated: true, diff, applied: false, reason: "confirmation required" };
   const result = await install({
-    root: installRoot ?? `${root}/.toolchain`,
+    root,
     profile: imported.profile === "custom" ? "custom" : "full",
     capabilities: imported.capabilities,
     pins: imported.pins,

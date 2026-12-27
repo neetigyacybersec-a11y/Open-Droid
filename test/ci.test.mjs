@@ -150,7 +150,8 @@ test('workflows declare least-privilege permissions (issue 72)', () => {
 
 test('third-party actions are pinned to full commit SHAs (issue 72)', () => {
   const audit = readFileSync(path.join(REPO, '.github/workflows/dependency-audit.yml'), 'utf8');
-  for (const wf of [ci, rel, audit]) {
+  const clean = readFileSync(path.join(REPO, '.github/workflows/clean-host-install.yml'), 'utf8');
+  for (const wf of [ci, rel, audit, clean]) {
     for (const m of wf.matchAll(/uses:\s*(\S+)/g)) {
       const ref = m[1];
       assert.match(ref, /@[0-9a-f]{40}( # v\d.*)?$/, `action must be SHA-pinned, got: ${ref}`);
@@ -386,9 +387,38 @@ test('required gate needs every mandatory job including the security analyses (i
     'dependency-review',
     'codeql',
     'static-analysis',
+    'installer-lifecycle',
   ]) {
     assert.ok(req.includes(`      - ${job}`), `required must need ${job}`);
   }
+});
+
+test('installer lifecycle runs deterministically on all supported hosts in PR CI (issue 159)', () => {
+  const start = ci.indexOf('  installer-lifecycle:');
+  assert.ok(start >= 0, 'installer-lifecycle job must exist');
+  const job = ci.slice(start, ci.indexOf('\n  required:'));
+  for (const os of ['ubuntu-latest', 'macos-latest', 'windows-latest']) {
+    assert.ok(job.includes(os), `lifecycle matrix must include ${os}`);
+  }
+  assert.match(job, /node scripts\/installer-lifecycle\.mjs/, 'deterministic harness must run');
+  assert.match(job, /scripts\/install\.sh --dry-run/, 'POSIX native entry point must be exercised');
+  assert.match(job, /scripts\/install\.ps1 -DryRun/, 'PowerShell native entry point must be exercised');
+  assert.match(job, /shell:\s*pwsh/, 'Windows entry point must run in native PowerShell');
+});
+
+test('real-download clean-host lane runs only on schedule/manual dispatch (issue 159)', () => {
+  const clean = readFileSync(path.join(REPO, '.github/workflows/clean-host-install.yml'), 'utf8');
+  assert.match(clean, /schedule:/, 'clean-host lane must be scheduled');
+  assert.match(clean, /workflow_dispatch:/, 'clean-host lane must be runnable manually');
+  assert.ok(!clean.includes('pull_request:'), 'real downloads must not run on every PR');
+  assert.match(clean, /permissions:\s*\n\s*contents: read/, 'workflow must stay least-privilege');
+  for (const os of ['ubuntu-latest', 'macos-latest', 'windows-latest']) {
+    assert.ok(clean.includes(os), `clean-host matrix must include ${os}`);
+  }
+  assert.match(clean, /scripts\/install\.sh --profile core --yes/, 'Linux/macOS must use install.sh');
+  assert.match(clean, /scripts\/install\.ps1 -Profile core -Yes/, 'Windows must use native PowerShell');
+  assert.match(clean, /scripts\/doctor-json\.mjs/, 'clean-host install must be checked by doctor');
+  assert.ok(!/\bneeds:/.test(clean), 'clean-host lane must not block PRs');
 });
 
 test('shellcheck suppressions carry an explanatory comment (issue 157)', () => {

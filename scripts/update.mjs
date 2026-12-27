@@ -90,7 +90,6 @@ if (upstreamResult.status !== 0) {
 }
 const upstream = output(upstreamResult);
 
-console.log(`updating ${branch} from ${upstream} (fast-forward only)`);
 const fetch = git(root, ["fetch"]);
 if (fetch.status !== 0) abort(`git fetch failed: ${output(fetch)}`);
 
@@ -111,6 +110,29 @@ if (ahead > 0 && behind > 0) {
 if (ahead > 0) {
   abort(`branch has ${ahead} commit(s) not on ${upstream}; push or rebase them first`);
 }
+if (process.argv.includes("--plan")) {
+  const stages =
+    behind === 0
+      ? []
+      : ["snapshot", "fast-forward", "install", "build", "verify", ...(noRegister ? [] : ["register"])];
+  console.log(
+    JSON.stringify(
+      {
+        root,
+        branch,
+        upstream,
+        ahead,
+        behind,
+        action: behind === 0 ? "up-to-date" : "fast-forward",
+        stages,
+      },
+      null,
+      2,
+    ),
+  );
+  process.exit(0);
+}
+console.log(`updating ${branch} from ${upstream} (fast-forward only)`);
 if (behind === 0) {
   console.log("already up to date");
   console.log(
