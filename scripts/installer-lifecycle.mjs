@@ -15,6 +15,7 @@ import {
   rmSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -29,6 +30,10 @@ import { InstallLock } from "./installer/transaction.mjs";
 import { executeUninstall } from "./uninstall.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("..", import.meta.url)));
+
+function trace(event, detail = "") {
+  if (process.env.LIFECYCLE_TRACE === "1") writeSync(2, `[lifecycle] ${event}${detail ? ` ${detail}` : ""}\n`);
+}
 const TARGETS = {
   win32: ["x64", "arm64"],
   darwin: ["x64", "arm64"],
@@ -172,6 +177,7 @@ function doctorFor({ repoRoot, installRoot, home, platform, lookup }) {
 }
 
 function git(cwd, args) {
+  trace("git", args.join(" "));
   const result = spawnSync(
     "git",
     ["-c", "user.name=Lifecycle Fixture", "-c", "user.email=fixture@example.test", ...args],
@@ -206,6 +212,7 @@ function exerciseUpdatePlan(workspace) {
   git(seed, ["commit", "-m", "upstream change"]);
   git(seed, ["push", "origin", "HEAD:main"]);
   const before = git(work, ["rev-parse", "HEAD"]);
+  trace("update-plan");
   const plan = spawnSync(
     process.execPath,
     [join(REPO, "scripts", "update.mjs"), "--root", work, "--plan", "--no-register"],
@@ -254,6 +261,7 @@ function stageInterruptedRecovery(installRoot, platform) {
 export async function runPrLifecycle({ workspace, platform = process.platform, outDir } = {}) {
   const host = hostSupport(platform, process.arch);
   if (!host.supported) return { status: "unsupported", host, stages: [] };
+  trace("start", `${platform}/${process.arch}`);
   const rootWorkspace = workspace ?? mkdtempSync(join(tmpdir(), "Open-Droid lifecycle ü 工具-"));
   const repoRoot = join(rootWorkspace, "repo with space ü");
   const home = join(rootWorkspace, "home with space ü");
@@ -290,7 +298,9 @@ export async function runPrLifecycle({ workspace, platform = process.platform, o
   assert.match(formatPlan(plan), /install profile: core/);
   stages.push({ stage: "plan", components: plan.components.map((component) => component.id) });
 
+  trace("install");
   const first = await runInstall({ root: repoRoot, profile: "core", pins, platform, exec, fetchImpl });
+  trace("install-done");
   assert.equal(first.changed, true);
   assert.equal(fetches.length, 1);
   assert.equal(first.components.node.reused, true, "compatible host Node must be reused");
@@ -309,12 +319,14 @@ export async function runPrLifecycle({ workspace, platform = process.platform, o
   assert.equal(calls.filter((call) => call.args.includes("--install")).length, 1);
   stages.push({ stage: "install", manifest: join(installRoot, "install-manifest.json") });
 
+  trace("doctor-install");
   const doctorInstall = doctorFor({ repoRoot, installRoot, home, platform, lookup });
   assert.equal(doctorInstall.installation.manifestPresent, true);
   assert.equal(doctorInstall.installation.profile, "core");
   assert.equal(doctorInstall.summary.ok, true);
   stages.push({ stage: "doctor-install", ok: doctorInstall.summary.ok });
 
+  trace("register");
   const registration = registerClient("opencode", {
     home,
     project: repoRoot,
@@ -330,8 +342,11 @@ export async function runPrLifecycle({ workspace, platform = process.platform, o
   assert.equal(doctorRegistration.registration.status, "ok");
   stages.push({ stage: "register", registration: doctorRegistration.registration.status });
 
-  stages.push({ stage: "update-plan", plan: exerciseUpdatePlan(rootWorkspace) });
+  const updatePlan = exerciseUpdatePlan(rootWorkspace);
+  trace("update-plan-done");
+  stages.push({ stage: "update-plan", plan: updatePlan });
 
+  trace("rollback");
   const generation = createGeneration(installRoot, {
     mode: "source",
     reason: "lifecycle",
@@ -352,6 +367,7 @@ export async function runPrLifecycle({ workspace, platform = process.platform, o
   assert.equal(doctorRollback.summary.ok, true);
   stages.push({ stage: "rollback", restored: rolled.restored.length });
 
+  trace("failed-upgrade");
   rmSync(join(installRoot, ".install-cache"), { recursive: true, force: true });
   await assert.rejects(
     () =>
@@ -371,6 +387,7 @@ export async function runPrLifecycle({ workspace, platform = process.platform, o
   assert.equal(doctorFor({ repoRoot, installRoot, home, platform, lookup }).summary.ok, true);
   stages.push({ stage: "failed-upgrade-preserved" });
 
+  trace("interrupted-recovery");
   stageInterruptedRecovery(installRoot, platform);
   const recovered = await runInstall({ root: repoRoot, profile: "core", pins, platform, exec, fetchImpl });
   assert.ok(recovered.recovery.restored.includes("sdkmanager-probe"));
@@ -384,6 +401,7 @@ export async function runPrLifecycle({ workspace, platform = process.platform, o
   assert.equal(doctorFor({ repoRoot, installRoot, home, platform, lookup }).summary.ok, true);
   stages.push({ stage: "interrupted-recovery", restored: recovered.recovery.restored });
 
+  trace("concurrent-lock");
   const lock = new InstallLock(installRoot);
   lock.acquire();
   try {

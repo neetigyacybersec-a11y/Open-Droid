@@ -60,7 +60,7 @@ test("clean-host interruption staging leaves a recoverable state", () => {
   }
 });
 
-test("Windows ZIP extraction avoids the PowerShell 5.1 Expand-Archive overload bug", () => {
+test("Windows ZIP extraction avoids the PowerShell 5.1 archive overload bug", () => {
   const root = mkdtempSync(join(tmpdir(), "archive-win32-"));
   try {
     const archive = join(root, "fixture.zip");
@@ -74,9 +74,9 @@ test("Windows ZIP extraction avoids the PowerShell 5.1 Expand-Archive overload b
       runner: (command, args) => calls.push({ command, args }),
     });
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].command, "powershell");
-    assert.match(calls[0].args.join(" "), /ZipFile\]::ExtractToDirectory/);
-    assert.doesNotMatch(calls[0].args.join(" "), /Expand-Archive/);
+    assert.equal(calls[0].command, "tar");
+    assert.equal(calls[0].args[0], "-xf");
+    assert.doesNotMatch(calls[0].args.join(" "), /powershell/i);
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }

@@ -504,6 +504,8 @@ jobs:
         with:
           node-version: 22
       - name: Deterministic lifecycle (spaces, Unicode, failure and recovery)
+        env:
+          LIFECYCLE_TRACE: "1"
         run: node scripts/installer-lifecycle.mjs
       - name: Native entry point dry-run (Linux/macOS)
         if: runner.os != 'Windows'
