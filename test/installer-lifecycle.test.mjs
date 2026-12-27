@@ -1,7 +1,7 @@
 // ISSUE-159: deterministic installer lifecycle coverage on every supported host.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,6 +9,7 @@ import {
   hostSupport,
   runPrLifecycle,
 } from "../scripts/installer-lifecycle.mjs";
+import { stageInterruption, verifyRecovery } from "../scripts/clean-host-stage.mjs";
 
 test("host support reports unsupported operating systems and architectures explicitly", () => {
   assert.equal(hostSupport("linux", "x64").supported, true);
@@ -36,6 +37,26 @@ test("fixture ZIP is a valid store-only archive", () => {
   const zip = buildFixtureZip({ "a.txt": "hello" });
   assert.equal(zip.readUInt32LE(0), 0x04034b50);
   assert.ok(zip.includes(Buffer.from("a.txt")));
+});
+
+test("clean-host interruption staging leaves a recoverable state", () => {
+  const root = mkdtempSync(join(tmpdir(), "clean-host-stage-"));
+  try {
+    const manager = process.platform === "win32" ? "sdkmanager.bat" : "sdkmanager";
+    const bin = join(root, "android-sdk", "cmdline-tools", "latest", "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, manager), "probe\n");
+    const staged = stageInterruption(root);
+    assert.equal(staged.stage, "interrupt");
+    // The installer rerun restores the probe and clears installer state.
+    writeFileSync(join(bin, manager), "restored\n");
+    rmSync(join(root, ".install.lock"), { force: true });
+    rmSync(join(root, ".install-staging"), { recursive: true, force: true });
+    const verified = verifyRecovery(root);
+    assert.equal(verified.ok, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("installer lifecycle covers install, doctor, registration, update, rollback and uninstall", async () => {

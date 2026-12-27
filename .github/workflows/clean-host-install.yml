@@ -23,25 +23,116 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Install Core from native entry point (Linux/macOS)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: bash scripts/install.sh --profile core --yes
-      - name: Install Core from native entry point (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/install.ps1 -Profile core -Yes
-      - name: Doctor (Linux/macOS)
+      - name: Build candidate release artifact and extract (Linux/macOS)
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          export PATH="$PWD/.toolchain/jdk/bin:$PWD/.toolchain/android-sdk/sdk/platform-tools:$PWD/.toolchain/android-sdk/sdk/build-tools/$(sed -n 's/^ANDROID_BUILD_TOOLS=//p' versions.env):$PATH"
-          node scripts/doctor-json.mjs
-      - name: Doctor (Windows)
+          set -euo pipefail
+          reports="$RUNNER_TEMP/clean-host-reports"
+          mkdir -p "$reports"
+          base="$RUNNER_TEMP/Open Droid 候选"
+          rm -rf "$base"
+          mkdir -p "$base"
+          git archive --format=tar.gz --prefix=open-droid/ -o "$RUNNER_TEMP/candidate.tar.gz" HEAD
+          tar -xzf "$RUNNER_TEMP/candidate.tar.gz" -C "$base"
+          echo "CLEAN_ROOT=$base/open-droid" >> "$GITHUB_ENV"
+          echo "REPORTS=$reports" >> "$GITHUB_ENV"
+      - name: Build candidate release artifact and extract (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $buildTools = (Select-String -Path versions.env -Pattern '^ANDROID_BUILD_TOOLS=(.+)$').Matches[0].Groups[1].Value
-          $root = (Get-Location).Path
-          $env:Path = "$root\.toolchain\jdk\bin;$root\.toolchain\android-sdk\sdk\platform-tools;$root\.toolchain\android-sdk\sdk\build-tools\$buildTools;$env:Path"
-          node scripts/doctor-json.mjs
+          $ErrorActionPreference = 'Stop'
+          $reports = Join-Path $env:RUNNER_TEMP 'clean-host-reports'
+          New-Item -ItemType Directory -Force -Path $reports | Out-Null
+          $base = Join-Path $env:RUNNER_TEMP 'Open Droid 候选'
+          if (Test-Path $base) { Remove-Item -Recurse -Force $base }
+          New-Item -ItemType Directory -Force -Path $base | Out-Null
+          git archive --format=tar.gz --prefix=open-droid/ -o "$env:RUNNER_TEMP\candidate.tar.gz" HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          tar -xzf "$env:RUNNER_TEMP\candidate.tar.gz" -C $base
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -Path $env:GITHUB_ENV -Encoding utf8 -Value "CLEAN_ROOT=$base\open-droid"
+          Add-Content -Path $env:GITHUB_ENV -Encoding utf8 -Value "REPORTS=$reports"
+      - name: Install Core from candidate (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$CLEAN_ROOT/scripts/install.sh" --profile core --yes 2>&1 | tee "$REPORTS/install.log"
+      - name: Install Core from candidate (Windows PowerShell)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File "$env:CLEAN_ROOT\scripts\install.ps1" -Profile core -Yes *>&1 |
+            Tee-Object -FilePath "$env:REPORTS\install.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Doctor after install (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_tools="$(sed -n 's/^ANDROID_BUILD_TOOLS=//p' "$CLEAN_ROOT/versions.env")"
+          export PATH="$CLEAN_ROOT/.toolchain/jdk/bin:$CLEAN_ROOT/.toolchain/android-sdk/sdk/platform-tools:$CLEAN_ROOT/.toolchain/android-sdk/sdk/build-tools/$build_tools:$PATH"
+          node "$CLEAN_ROOT/scripts/doctor-json.mjs" > "$REPORTS/doctor-01-install.json"
+      - name: Doctor after install (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $buildTools = (Select-String -Path "$env:CLEAN_ROOT\versions.env" -Pattern '^ANDROID_BUILD_TOOLS=(.+)$').Matches[0].Groups[1].Value
+          $jdk = Join-Path $env:CLEAN_ROOT '.toolchain\jdk\bin'
+          $platformTools = Join-Path $env:CLEAN_ROOT '.toolchain\android-sdk\sdk\platform-tools'
+          $buildToolsDir = Join-Path $env:CLEAN_ROOT ".toolchain\android-sdk\sdk\build-tools\$buildTools"
+          $env:Path = "$jdk;$platformTools;$buildToolsDir;$env:Path"
+          node "$env:CLEAN_ROOT\scripts\doctor-json.mjs" | Set-Content -Encoding utf8 "$env:REPORTS\doctor-01-install.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Stage interrupted install (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: node "$CLEAN_ROOT/scripts/clean-host-stage.mjs" --root "$CLEAN_ROOT/.toolchain" --stage interrupt
+      - name: Stage interrupted install (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: node "$env:CLEAN_ROOT\scripts\clean-host-stage.mjs" --root "$env:CLEAN_ROOT\.toolchain" --stage interrupt
+      - name: Recover and upgrade from candidate (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash "$CLEAN_ROOT/scripts/install.sh" --profile core --yes 2>&1 | tee "$REPORTS/install-recovery.log"
+      - name: Recover and upgrade from candidate (Windows PowerShell)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File "$env:CLEAN_ROOT\scripts\install.ps1" -Profile core -Yes *>&1 |
+            Tee-Object -FilePath "$env:REPORTS\install-recovery.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Doctor after recovery (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node "$CLEAN_ROOT/scripts/clean-host-stage.mjs" --root "$CLEAN_ROOT/.toolchain" --stage verify > "$REPORTS/recovery-report.json"
+          build_tools="$(sed -n 's/^ANDROID_BUILD_TOOLS=//p' "$CLEAN_ROOT/versions.env")"
+          export PATH="$CLEAN_ROOT/.toolchain/jdk/bin:$CLEAN_ROOT/.toolchain/android-sdk/sdk/platform-tools:$CLEAN_ROOT/.toolchain/android-sdk/sdk/build-tools/$build_tools:$PATH"
+          node "$CLEAN_ROOT/scripts/doctor-json.mjs" > "$REPORTS/doctor-02-recovery.json"
+      - name: Doctor after recovery (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          node "$env:CLEAN_ROOT\scripts\clean-host-stage.mjs" --root "$env:CLEAN_ROOT\.toolchain" --stage verify | Set-Content -Encoding utf8 "$env:REPORTS\recovery-report.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $buildTools = (Select-String -Path "$env:CLEAN_ROOT\versions.env" -Pattern '^ANDROID_BUILD_TOOLS=(.+)$').Matches[0].Groups[1].Value
+          $jdk = Join-Path $env:CLEAN_ROOT '.toolchain\jdk\bin'
+          $platformTools = Join-Path $env:CLEAN_ROOT '.toolchain\android-sdk\sdk\platform-tools'
+          $buildToolsDir = Join-Path $env:CLEAN_ROOT ".toolchain\android-sdk\sdk\build-tools\$buildTools"
+          $env:Path = "$jdk;$platformTools;$buildToolsDir;$env:Path"
+          node "$env:CLEAN_ROOT\scripts\doctor-json.mjs" | Set-Content -Encoding utf8 "$env:REPORTS\doctor-02-recovery.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload clean-host reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: clean-host-${{ matrix.os }}
+          path: ${{ runner.temp }}/clean-host-reports/
+          retention-days: 14
+          if-no-files-found: warn

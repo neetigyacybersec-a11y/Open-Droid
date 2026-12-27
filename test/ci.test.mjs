@@ -415,9 +415,20 @@ test('real-download clean-host lane runs only on schedule/manual dispatch (issue
   for (const os of ['ubuntu-latest', 'macos-latest', 'windows-latest']) {
     assert.ok(clean.includes(os), `clean-host matrix must include ${os}`);
   }
-  assert.match(clean, /scripts\/install\.sh --profile core --yes/, 'Linux/macOS must use install.sh');
-  assert.match(clean, /scripts\/install\.ps1 -Profile core -Yes/, 'Windows must use native PowerShell');
+  assert.match(clean, /[\\/]scripts[\\/]install\.sh"\s+--profile core --yes/, 'Linux/macOS must use install.sh');
+  assert.match(clean, /[\\/]scripts[\\/]install\.ps1"\s+-Profile core -Yes/, 'Windows must use native PowerShell');
+  assert.match(clean, /git archive --format=tar\.gz/, 'clean-host runs from a candidate release artifact');
   assert.match(clean, /scripts\/doctor-json\.mjs/, 'clean-host install must be checked by doctor');
+  assert.match(clean, /doctor-01-install\.json/, 'doctor report from install must be preserved');
+  assert.match(clean, /clean-host-stage\.mjs/, 'staged interruption must be exercised');
+  assert.match(clean, /install-recovery\.log/, 'upgrade/recovery output must be captured');
+  assert.match(clean, /doctor-02-recovery\.json/, 'doctor report after recovery must be preserved');
+  assert.match(
+    clean,
+    /actions\/upload-artifact@[0-9a-f]{40}/,
+    'clean-host logs and reports must be uploaded with a pinned action',
+  );
+  assert.match(clean, /if: always\(\)/, 'reports must be uploaded even after a failure');
   assert.ok(!/\bneeds:/.test(clean), 'clean-host lane must not block PRs');
 });
 

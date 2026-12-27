@@ -293,13 +293,17 @@ export async function runPrLifecycle({ workspace, platform = process.platform, o
   const first = await runInstall({ root: repoRoot, profile: "core", pins, platform, exec, fetchImpl });
   assert.equal(first.changed, true);
   assert.equal(fetches.length, 1);
+  assert.equal(first.components.node.reused, true, "compatible host Node must be reused");
+  assert.equal(first.components.java.reused, true, "compatible host JDK must be reused");
   const manifest = readManifest(installRoot);
   assert.equal(manifest.profile, "core");
   assert.deepEqual(Object.keys(manifest.components).sort(), ["android-sdk", "java", "mcp", "node"]);
   const manager = platform === "win32" ? "sdkmanager.bat" : "sdkmanager";
+  const installedManager = join(installRoot, "android-sdk", "cmdline-tools", "latest", "bin", manager);
   assert.equal(
-    existsSync(join(installRoot, "android-sdk", "cmdline-tools", "latest", "bin", manager)),
+    existsSync(installedManager),
     true,
+    `installed SDK is missing ${installedManager}`,
   );
   assert.equal(existsSync(join(installRoot, ".install.lock")), false);
   assert.equal(calls.filter((call) => call.args.includes("--install")).length, 1);
@@ -340,8 +344,9 @@ export async function runPrLifecycle({ workspace, platform = process.platform, o
   assert.ok(rolled.restored.some((entry) => entry.includes("android-sdk")));
   assert.equal(readFileSync(join(repoRoot, "dist", "index.js"), "utf8"), "console.log('healthy');\n");
   assert.equal(
-    existsSync(join(installRoot, "android-sdk", "cmdline-tools", "latest", "bin", manager)),
+    existsSync(installedManager),
     true,
+    `rollback did not restore ${installedManager}`,
   );
   const doctorRollback = doctorFor({ repoRoot, installRoot, home, platform, lookup });
   assert.equal(doctorRollback.summary.ok, true);
@@ -372,8 +377,9 @@ export async function runPrLifecycle({ workspace, platform = process.platform, o
   assert.equal(existsSync(join(installRoot, ".install.lock")), false);
   assert.equal(existsSync(join(installRoot, ".install-staging")), false);
   assert.equal(
-    existsSync(join(installRoot, "android-sdk", "cmdline-tools", "latest", "bin", manager)),
+    existsSync(installedManager),
     true,
+    `recovery left SDK without ${installedManager}`,
   );
   assert.equal(doctorFor({ repoRoot, installRoot, home, platform, lookup }).summary.ok, true);
   stages.push({ stage: "interrupted-recovery", restored: recovered.recovery.restored });
@@ -411,7 +417,9 @@ export async function runPrLifecycle({ workspace, platform = process.platform, o
     host,
     workspace: rootWorkspace,
     isolated: true,
+    unprivileged: typeof process.getuid === "function" ? process.getuid() !== 0 : null,
     deterministicDownloads: true,
+    preExistingReuse: { node: first.components.node.reused, java: first.components.java.reused },
     stages,
   };
   if (outDir) {

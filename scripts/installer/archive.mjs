@@ -44,7 +44,7 @@ export function extractArchive({ archive, dest, strip = 0, runner = run, platfor
       runner("powershell", [
         "-NoProfile",
         "-Command",
-        `Expand-Archive -LiteralPath '${archive.replace(/'/g, "''")}' -DestinationPath '${dest.replace(/'/g, "''")}' -Force`,
+        `$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '${archive.replace(/'/g, "''")}' -DestinationPath '${dest.replace(/'/g, "''")}' -Force`,
       ]);
     } else {
       runner("unzip", ["-q", "-o", archive, "-d", dest]);
