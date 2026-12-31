@@ -10,7 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: "utf8", ...options });
@@ -36,14 +36,25 @@ function stripRoot(dir, strip) {
 /** Extract archive into a fresh staging path and return that path. */
 export function extractArchive({ archive, dest, strip = 0, runner = run, platform = process.platform } = {}) {
   const name = basename(archive);
-  mkdirSync(dest, { recursive: true });
+  // Windows PowerShell 5.1's Expand-Archive calls an unavailable 3-arg
+  // ExtractToDirectory overload; Windows bsdtar mangles Unicode argv too.
+  // Invoke the stable .NET ZipFile API directly into a fresh destination.
+  const windowsZip = platform === "win32" && /\.zip$/.test(name);
+  if (windowsZip) {
+    rmSync(dest, { recursive: true, force: true });
+    mkdirSync(dirname(dest), { recursive: true });
+  } else {
+    mkdirSync(dest, { recursive: true });
+  }
   if (/\.tar\.gz$|\.tgz$/.test(name)) {
     runner("tar", ["-xzf", archive, "-C", dest]);
   } else if (/\.zip$/.test(name)) {
     if (platform === "win32") {
-      // Windows 10+ ships bsdtar; PowerShell 5.1 Expand-Archive fails on
-      // systems where its private ZipFile overload is unavailable.
-      runner("tar", ["-xf", archive, "-C", dest]);
+      runner("powershell", [
+        "-NoProfile",
+        "-Command",
+        `$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('${archive.replace(/'/g, "''")}', '${dest.replace(/'/g, "''")}')`,
+      ]);
     } else {
       runner("unzip", ["-q", "-o", archive, "-d", dest]);
     }

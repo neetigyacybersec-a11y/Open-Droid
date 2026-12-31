@@ -31,8 +31,11 @@ import { executeUninstall } from "./uninstall.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
+let traceStart = Date.now();
 function trace(event, detail = "") {
-  if (process.env.LIFECYCLE_TRACE === "1") writeSync(2, `[lifecycle] ${event}${detail ? ` ${detail}` : ""}\n`);
+  if (process.env.LIFECYCLE_TRACE === "1") {
+    writeSync(2, `[lifecycle +${Date.now() - traceStart}ms] ${event}${detail ? ` ${detail}` : ""}\n`);
+  }
 }
 const TARGETS = {
   win32: ["x64", "arm64"],
@@ -261,6 +264,7 @@ function stageInterruptedRecovery(installRoot, platform) {
 export async function runPrLifecycle({ workspace, platform = process.platform, outDir } = {}) {
   const host = hostSupport(platform, process.arch);
   if (!host.supported) return { status: "unsupported", host, stages: [] };
+  traceStart = Date.now();
   trace("start", `${platform}/${process.arch}`);
   const rootWorkspace = workspace ?? mkdtempSync(join(tmpdir(), "Open-Droid lifecycle ü 工具-"));
   const repoRoot = join(rootWorkspace, "repo with space ü");
