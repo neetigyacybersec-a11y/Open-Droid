@@ -215,6 +215,10 @@ function manualProxyCommand(serial: string, setting: ProxySetting): string {
   return `adb -s ${serial} ${proxyRestoreArgs(setting).join(" ")}`;
 }
 
+function manualReverseCommand(serial: string, reverse: CaptureReverse | undefined): string {
+  return `adb -s ${serial} reverse --remove ${reverse?.spec ?? ""}`;
+}
+
 async function readDeviceProxy(
   serial: string,
 ): Promise<{ ok: true; setting: ProxySetting } | { ok: false; detail: string }> {
@@ -395,6 +399,7 @@ function scheduleAutoStop(session: CaptureSession): void {
 async function recordRecoveryFailure(
   session: CaptureSession,
   error: string,
+  manualCommand = manualProxyCommand(session.serial, session.originalProxy),
 ): Promise<string | null> {
   const current = await readCaptureState();
   if (current.kind !== "session" || current.session.sessionId !== session.sessionId) {
@@ -405,7 +410,7 @@ async function recordRecoveryFailure(
     recovery: {
       at: new Date().toISOString(),
       error,
-      manualCommand: manualProxyCommand(session.serial, session.originalProxy),
+      manualCommand,
     },
   };
   try {
@@ -456,7 +461,11 @@ async function finishSession(session: CaptureSession): Promise<EndResult> {
       `failed to remove adb reverse ${session.reverse?.spec} on ${session.serial}: ${reverseCleanupError}; run manually: adb -s ${session.serial} reverse --remove ${session.reverse?.spec}`,
     );
     if (!restoreError) {
-      const recordWarning = await recordRecoveryFailure(session, reverseCleanupError);
+      const recordWarning = await recordRecoveryFailure(
+        session,
+        reverseCleanupError,
+        manualReverseCommand(session.serial, session.reverse),
+      );
       if (recordWarning) warnings.push(recordWarning);
     }
   }
@@ -734,15 +743,25 @@ async function applyProxyOrThrow(session: CaptureSession, child: ManagedProcess)
   const restoreError = await restoreDeviceProxy(session.serial, session.originalProxy);
   const reverseCleanupError = await removeReverse(session.serial, session.reverse);
   let message = `failed to set device HTTP proxy: ${setError} — check 'adb devices' and that the device is reachable`;
-  if (restoreError) {
-    const recordWarning = await recordRecoveryFailure(session, restoreError);
-    message += `\nstatus=recovery-required\ndevice=${session.serial}\nfailed to restore the original proxy: ${restoreError}\nrun manually: ${manualProxyCommand(session.serial, session.originalProxy)}`;
+  if (restoreError || reverseCleanupError) {
+    const commands = [];
+    if (restoreError) {
+      const command = manualProxyCommand(session.serial, session.originalProxy);
+      commands.push(command);
+      message += `\nstatus=recovery-required\ndevice=${session.serial}\nfailed to restore the original proxy: ${restoreError}\nrun manually: ${command}`;
+    }
+    if (reverseCleanupError) {
+      const command = manualReverseCommand(session.serial, session.reverse);
+      commands.push(command);
+      if (!restoreError) message += `\nstatus=recovery-required\ndevice=${session.serial}`;
+      message += `\nfailed to remove adb reverse ${session.reverse?.spec} on ${session.serial}: ${reverseCleanupError}\nrun manually: ${command}`;
+    }
+    const errorText = [restoreError, reverseCleanupError].filter(Boolean).join("; ");
+    const recordWarning = await recordRecoveryFailure(session, errorText, commands.join(" ; "));
     if (recordWarning) message += `\nwarning: ${recordWarning}`;
   } else {
     await removeCaptureState(session.sessionId);
   }
-  if (reverseCleanupError)
-    message += `\nwarning: failed to remove adb reverse ${session.reverse?.spec} on ${session.serial}: ${reverseCleanupError}; run manually: adb -s ${session.serial} reverse --remove ${session.reverse?.spec}`;
   throw new Error(message);
 }
 

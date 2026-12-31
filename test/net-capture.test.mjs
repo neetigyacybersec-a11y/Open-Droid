@@ -490,6 +490,44 @@ posixTest("net_capture durable session semantics (issue 76)", async () => {
   }
   delete process.env.REVERSE_REMOVE_EXIT;
 
+  // --- Issue 187: proxy apply failure + reverse cleanup failure retains state -
+  await stopIfActive();
+  clearCalls();
+  writeProxy("127.0.0.1:8888");
+  process.env.FAIL_PROXY_SET_MATCH = "127.0.0.1:8084";
+  process.env.REVERSE_REMOVE_EXIT = "1";
+  {
+    await assert.rejects(
+      handleNetCapture({ action: "start", deviceId: "R3CN30ABCDE", port: 8084, durationSec: 30 }),
+      (error) => {
+        assert.match(error.message, /status=recovery-required/);
+        assert.match(error.message, /device=R3CN30ABCDE/);
+        assert.match(error.message, /adb reverse tcp:8084/);
+        assert.match(error.message, /reverse --remove tcp:8084/);
+        return true;
+      },
+    );
+    assert.equal(readProxy(), "127.0.0.1:8888", "proxy restored after failed apply");
+    const retained = readState();
+    assert.ok(retained, "session record is retained when reverse removal fails");
+    assert.equal(retained.serial, "R3CN30ABCDE");
+    assert.deepEqual(retained.reverse, { spec: "tcp:8084" });
+    assert.match(retained.recovery.error, /reverse|no output/);
+    delete process.env.FAIL_PROXY_SET_MATCH;
+    delete process.env.REVERSE_REMOVE_EXIT;
+    retained.expiresAt = new Date(Date.now() - 1000).toISOString();
+    writeFileSync(statePath, `${JSON.stringify(retained, null, 2)}\n`);
+    const recovered = await recoverCaptureSession();
+    assert.ok(["stopped", "already-exited"].includes(recovered.status));
+    assert.equal(readState(), null, "record removed only after reverse retry succeeds");
+    assert.ok(
+      adbCalls().some((l) => l.includes("-s R3CN30ABCDE reverse --remove tcp:8084")),
+      "startup recovery retried the exact reverse spec",
+    );
+  }
+  delete process.env.FAIL_PROXY_SET_MATCH;
+  delete process.env.REVERSE_REMOVE_EXIT;
+
   // --- Emulator capture still uses emulator host alias ------------------------
   await stopIfActive();
   clearCalls();
