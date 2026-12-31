@@ -83,7 +83,7 @@ async function installJdk(component, context) {
     // A missing or broken host JDK is expected on clean hosts; download one.
   }
   if (majorOf(probe) >= Number(component.min)) {
-    return { version: probe.trim().split("\n")[0], reused: true };
+    return { version: probe.trim().split("\n")[0], reused: true, paths: [] };
   }
   const jdk = await resolveJdk({
     major: Number(component.min),

@@ -8,6 +8,8 @@ import { ADAPTERS, SUPPORTED_CLIENTS, inspectClient, unregisterClient } from "./
 import { ownedPaths, readManifest } from "./installer/manifest.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("..", import.meta.url)));
+// Repo-root build outputs the installer owns; nothing else outside .toolchain.
+const REPO_RUNTIME = new Set(["dist", "node_modules"]);
 
 /** Canonical managed root, or null when it cannot be safely inspected. */
 function canonicalManagedRoot(root) {
@@ -53,7 +55,9 @@ export function planUninstall({
   keep = [],
 } = {}) {
   const installRoot = resolve(root);
+  const repoRoot = resolve(installRoot, "..");
   const canonicalRoot = canonicalManagedRoot(installRoot);
+  const canonicalRepo = canonicalManagedRoot(repoRoot);
   const manifest = readManifest(installRoot);
   const report = {
     conservative: !manifest,
@@ -68,10 +72,9 @@ export function planUninstall({
     report.skipped.push({ path: installRoot, reason: "missing or corrupt ownership manifest" });
     return report;
   }
-  for (const owned of ownedPaths(manifest, resolve(installRoot, ".."))) {
-    const rel = relative(installRoot, owned.absolute);
-    // Only manifest entries under the managed root are eligible.
-    if (rel.startsWith("..") || rel.startsWith(sep)) {
+  for (const owned of ownedPaths(manifest, repoRoot)) {
+    const scope = removalScope(owned.absolute, installRoot, repoRoot, canonicalRoot, canonicalRepo);
+    if (!scope) {
       report.skipped.push({ path: owned.absolute, reason: "outside managed root" });
       continue;
     }
@@ -80,8 +83,8 @@ export function planUninstall({
       report.retained.push({ path: owned.absolute, reason: `kept: ${category}` });
       continue;
     }
-    const reason = canonicalRoot
-      ? unsafeReason(owned.absolute, installRoot, canonicalRoot)
+    const reason = scope.canonical
+      ? unsafeReason(owned.absolute, scope.root, scope.canonical)
       : "managed root is missing or a symlink";
     if (reason) {
       report.skipped.push({ path: owned.absolute, reason });
@@ -95,6 +98,18 @@ export function planUninstall({
     report.registrations.push({ client, scope: status.scope, path: status.path });
   }
   return report;
+}
+
+function removalScope(path, installRoot, repoRoot, canonicalRoot, canonicalRepo) {
+  const rel = relative(installRoot, path);
+  if (rel && !rel.startsWith("..") && !isAbsolute(rel)) {
+    return { root: installRoot, canonical: canonicalRoot };
+  }
+  const runtime = relative(repoRoot, path).split(sep).join("/");
+  if (REPO_RUNTIME.has(runtime)) {
+    return { root: repoRoot, canonical: canonicalRepo };
+  }
+  return null;
 }
 
 function pathCategory(path) {
@@ -111,10 +126,13 @@ export function executeUninstall(options = {}) {
   // ISSUE-184: re-check immediately before each deletion: a path can be
   // replaced by a symlink after the plan was produced.
   const root = resolve(options.root ?? join(REPO, ".toolchain"));
+  const repoRoot = resolve(root, "..");
   const canonicalRoot = canonicalManagedRoot(root);
+  const canonicalRepo = canonicalManagedRoot(repoRoot);
   for (const entry of report.deleted) {
-    const reason = canonicalRoot
-      ? unsafeReason(entry.path, root, canonicalRoot)
+    const scope = removalScope(entry.path, root, repoRoot, canonicalRoot, canonicalRepo);
+    const reason = scope?.canonical
+      ? unsafeReason(entry.path, scope.root, scope.canonical)
       : "managed root is missing or a symlink";
     if (reason) {
       report.skipped.push({ path: entry.path, reason: `skip at deletion: ${reason}` });

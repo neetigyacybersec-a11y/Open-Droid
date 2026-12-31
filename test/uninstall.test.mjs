@@ -170,3 +170,69 @@ test("uninstall source never uses destructive Git operations", () => {
   const source = readFileSync(join(REPO, "scripts", "uninstall.mjs"), "utf8");
   assert.doesNotMatch(source, /git\s+(reset|clean|checkout)|rm\s+-rf\s+~\//i);
 });
+
+test("uninstall removes owned MCP runtime but not other repo paths", () => {
+  const root = join(work, "runtime", "repo");
+  const installRoot = join(root, ".toolchain");
+  mkdirSync(join(root, "dist"), { recursive: true });
+  mkdirSync(join(root, "node_modules", "dep"), { recursive: true });
+  mkdirSync(join(root, "projects", "my-app"), { recursive: true });
+  writeFileSync(join(root, "dist", "index.js"), "built");
+  writeFileSync(join(root, "node_modules", "dep", "index.js"), "dep");
+  writeFileSync(join(root, "projects", "my-app", "Main.kt"), "user work");
+  mkdirSync(join(installRoot, "android-sdk"), { recursive: true });
+  writeFileSync(join(installRoot, "android-sdk", "marker"), "managed");
+  writeManifest(installRoot, {
+    schema: 1,
+    profile: "core",
+    components: {
+      "android-sdk": { required: true, paths: [".toolchain/android-sdk"] },
+      mcp: { required: true, paths: ["dist", "node_modules"] },
+      evil: { required: false, paths: ["projects/my-app"] },
+    },
+  });
+  const report = planUninstall({ root: installRoot, project: root, home: join(work, "runtime-home") });
+  assert.deepEqual(
+    report.deleted.map((entry) => entry.path).sort(),
+    [join(root, "dist"), join(root, "node_modules"), join(installRoot, "android-sdk")].sort(),
+  );
+  const applied = executeUninstall({
+    root: installRoot,
+    project: root,
+    home: join(work, "runtime-home"),
+    dryRun: false,
+    yes: true,
+  });
+  assert.equal(applied.deleted.length, 3);
+  assert.equal(existsSync(join(root, "dist")), false);
+  assert.equal(existsSync(join(root, "node_modules")), false);
+  assert.equal(readFileSync(join(root, "projects", "my-app", "Main.kt"), "utf8"), "user work");
+});
+
+test("a symlinked MCP runtime directory is never removed", () => {
+  const root = join(work, "runtime-link", "repo");
+  const installRoot = join(root, ".toolchain");
+  mkdirSync(join(root, "projects", "my-app"), { recursive: true });
+  writeFileSync(join(root, "projects", "my-app", "Main.kt"), "user work");
+  mkdirSync(installRoot, { recursive: true });
+  try {
+    symlinkSync(join(root, "projects", "my-app"), join(root, "dist"), "dir");
+  } catch {
+    return; // symlink creation may be restricted on the host
+  }
+  writeManifest(installRoot, {
+    schema: 1,
+    profile: "core",
+    components: { mcp: { required: true, paths: ["dist"] } },
+  });
+  const report = executeUninstall({
+    root: installRoot,
+    project: root,
+    home: join(work, "runtime-link-home"),
+    dryRun: false,
+    yes: true,
+  });
+  assert.equal(report.deleted.length, 0);
+  assert.ok(report.skipped.some((entry) => /symlink/.test(entry.reason)));
+  assert.equal(readFileSync(join(root, "projects", "my-app", "Main.kt"), "utf8"), "user work");
+});

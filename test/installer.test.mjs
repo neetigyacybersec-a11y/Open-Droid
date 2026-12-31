@@ -323,3 +323,17 @@ test("Windows defaultExec runs a spaced .bat path and argument", { skip: process
   const output = defaultExec(bat, ["hello world", "second"], { stdio: "pipe" });
   assert.equal(output.trim(), "hello world|second");
 });
+
+test("reused host JDK is not recorded as an owned installation path", async () => {
+  const root = join(work, "host-jdk");
+  const result = await runInstall({
+    root,
+    profile: "custom",
+    capabilities: ["no-core", "java"],
+    pins,
+    exec: () => 'openjdk version "21.0.1" 2024-01-16\n',
+    fetchImpl: async () => { throw new Error("must not download"); },
+  });
+  assert.equal(result.components.java.reused, true);
+  assert.deepEqual(readManifest(join(root, ".toolchain")).components.java.paths, []);
+});

@@ -421,7 +421,10 @@ export async function runPrLifecycle({ workspace, platform = process.platform, o
 
   const dry = executeUninstall({ root: installRoot, home, project: repoRoot, dryRun: true });
   assert.ok(dry.deleted.length > 0);
-  assert.ok(dry.deleted.every((entry) => entry.path.startsWith(installRoot)));
+  const repoRuntime = new Set([join(repoRoot, "dist"), join(repoRoot, "node_modules")]);
+  assert.ok(
+    dry.deleted.every((entry) => entry.path.startsWith(installRoot) || repoRuntime.has(entry.path)),
+  );
   const removed = executeUninstall({
     root: installRoot,
     home,
@@ -431,6 +434,8 @@ export async function runPrLifecycle({ workspace, platform = process.platform, o
   });
   assert.ok(removed.deleted.some((entry) => entry.path === join(installRoot, "android-sdk")));
   assert.equal(existsSync(join(installRoot, "android-sdk")), false);
+  assert.equal(existsSync(join(repoRoot, "dist")), false);
+  assert.equal(existsSync(join(repoRoot, "node_modules")), false);
   assertPreserved(fixture, home, mode, originalConfig);
   stages.push({ stage: "uninstall", deleted: removed.deleted.length });
 
