@@ -118,8 +118,8 @@ export function buildFixtureZip(entries) {
 
 function sdkManagerFixtureBytes() {
   return buildFixtureZip({
-    "cmdline-tools/latest/bin/sdkmanager": "#!/bin/sh\nexit 0\n",
-    "cmdline-tools/latest/bin/sdkmanager.bat": "@exit /b 0\r\n",
+    "cmdline-tools/bin/sdkmanager": "#!/bin/sh\nexit 0\n",
+    "cmdline-tools/bin/sdkmanager.bat": "@exit /b 0\r\n",
   });
 }
 

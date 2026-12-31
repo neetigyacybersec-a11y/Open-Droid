@@ -3,7 +3,7 @@
 // transaction -> one ownership manifest. Node is the only runtime prerequisite;
 // PowerShell and POSIX bootstraps download a pinned Node if needed.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, delimiter, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { extractArchive, extractXz } from "./installer/archive.mjs";
@@ -76,7 +76,7 @@ async function installJdk(component, context) {
     await downloadArtifact({ url: jdk.url, sha256: jdk.sha256, dest: archive, fetchImpl: context.fetchImpl });
   }
   const staged = join(root, STAGING, "jdk");
-  extractArchive({ archive, dest: staged, strip: 1 });
+  extractArchive({ archive, dest: staged, strip: platform === "darwin" ? 3 : 1 });
   activateComponent(root, "java", staged, installRelativePath(component.path));
   return { version: jdk.version, reused: false, sha256: jdk.sha256, url: jdk.url };
 }
@@ -106,7 +106,17 @@ async function installSdk(component, context) {
   if (expected && sha256 !== expected) throw new Error("Android command-line tools checksum mismatch");
   const staged = join(root, STAGING, "android-sdk");
   extractArchive({ archive, dest: staged, strip: 0 });
-  const tools = join(staged, "cmdline-tools", "latest", "bin");
+  // Google's archive extracts cmdline-tools/{bin,lib,...}; the SDK expects
+  // that layout under cmdline-tools/latest.
+  const commandLineTools = join(staged, "cmdline-tools");
+  const latestTools = join(commandLineTools, "latest");
+  if (existsSync(commandLineTools) && !existsSync(latestTools)) {
+    mkdirSync(latestTools, { recursive: true });
+    for (const name of readdirSync(commandLineTools)) {
+      if (name !== "latest") renameSync(join(commandLineTools, name), join(latestTools, name));
+    }
+  }
+  const tools = join(latestTools, "bin");
   const sdkRoot = join(staged, "sdk");
   const manager = platform === "win32" ? "sdkmanager.bat" : "sdkmanager";
   const env = { ...process.env, ANDROID_HOME: sdkRoot, ANDROID_SDK_ROOT: sdkRoot };

@@ -20,17 +20,18 @@ function run(command, args, options = {}) {
   return result;
 }
 
-/** Flatten a single-archive root when strip=1 (Gradle's top-level folder). */
-function stripRoot(dir, strip) {
-  if (!strip) return;
-  const entries = readdirSync(dir).filter((name) => !name.startsWith("."));
-  if (entries.length !== 1) return;
-  const only = join(dir, entries[0]);
-  if (!statSync(only).isDirectory()) return;
-  for (const name of readdirSync(only)) {
-    renameSync(join(only, name), join(dir, name));
+/** Flatten leading archive directories (Gradle=1, macOS JDK=3). */
+export function stripRoot(dir, strip) {
+  for (let depth = 0; depth < strip; depth += 1) {
+    const entries = readdirSync(dir).filter((name) => !name.startsWith("."));
+    if (entries.length !== 1) return;
+    const only = join(dir, entries[0]);
+    if (!statSync(only).isDirectory()) return;
+    for (const name of readdirSync(only)) {
+      renameSync(join(only, name), join(dir, name));
+    }
+    rmSync(only, { recursive: true, force: true });
   }
-  rmSync(only, { recursive: true, force: true });
 }
 
 /** Extract archive into a fresh staging path and return that path. */

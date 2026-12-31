@@ -1,7 +1,7 @@
 // ISSUE-159: deterministic installer lifecycle coverage on every supported host.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -10,7 +10,7 @@ import {
   runPrLifecycle,
 } from "../scripts/installer-lifecycle.mjs";
 import { stageInterruption, verifyRecovery } from "../scripts/clean-host-stage.mjs";
-import { extractArchive } from "../scripts/installer/archive.mjs";
+import { extractArchive, stripRoot } from "../scripts/installer/archive.mjs";
 import { copyTree } from "../scripts/installer/copy.mjs";
 
 test("host support reports unsupported operating systems and architectures explicitly", () => {
@@ -124,6 +124,20 @@ test("copyTree copies nested Unicode trees without recursive cpSync", () => {
     const target = join(root, "target 工具");
     copyTree(join(root, "source ü"), target);
     assert.equal(readFileSync(join(target, "nested", "file ü.txt"), "utf8"), "payload\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test("stripRoot flattens the three-level macOS JDK archive layout", () => {
+  const root = mkdtempSync(join(tmpdir(), "jdk strip ü 工具-"));
+  try {
+    const staged = join(root, "staged");
+    mkdirSync(join(staged, "jdk-21", "Contents", "Home", "bin"), { recursive: true });
+    writeFileSync(join(staged, "jdk-21", "Contents", "Home", "bin", "java"), "#!/bin/sh\n");
+    stripRoot(staged, 3);
+    assert.equal(existsSync(join(staged, "bin", "java")), true);
+    assert.equal(existsSync(join(staged, "Contents")), false);
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
