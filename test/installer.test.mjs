@@ -15,6 +15,7 @@ import {
   recoverInstallation,
 } from "../scripts/installer/transaction.mjs";
 import { runInstall } from "../scripts/install.mjs";
+import { buildFixtureZip } from "../scripts/installer-lifecycle.mjs";
 
 const REPO = resolve(import.meta.dirname, "..");
 const work = mkdtempSync(join(tmpdir(), "installer-"));
@@ -271,4 +272,33 @@ test("disk checks use the filesystem and report shortfalls before mutation", () 
   const free = checkDiskSpace(work, 0);
   assert.ok(free > 0);
   assert.throws(() => checkDiskSpace(work, free * 4), /insufficient disk space/);
+});
+
+test("managed JDK download uses platform archive roots", async () => {
+  const layouts = {
+    linux: { "jdk-21/bin/java": "#!/bin/sh\n" },
+    darwin: { "jdk-21/Contents/Home/bin/java": "#!/bin/sh\n" },
+  };
+  for (const [platform, entries] of Object.entries(layouts)) {
+    const root = join(work, `managed-jdk-${platform}`);
+    const archive = buildFixtureZip(entries);
+    const checksum = createHash("sha256").update(archive).digest("hex");
+    const asset = [{
+      version: { semver: "21.0.1" },
+      binary: { package: { link: `https://example.test/jdk-${platform}.zip`, checksum, name: "jdk.zip" } },
+    }];
+    const fetchImpl = async (url) =>
+      new Response(url.includes("api.adoptium.net") ? JSON.stringify(asset) : archive, { status: 200 });
+    const result = await runInstall({
+      root,
+      profile: "custom",
+      capabilities: ["no-core", "java"],
+      pins,
+      platform,
+      exec: () => "",
+      fetchImpl,
+    });
+    assert.equal(result.components.java.reused, false);
+    assert.equal(existsSync(join(root, ".toolchain/jdk/bin/java")), true);
+  }
 });

@@ -44,7 +44,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $reports = Join-Path $env:RUNNER_TEMP 'clean-host-reports'
           New-Item -ItemType Directory -Force -Path $reports | Out-Null
-          $base = Join-Path $env:RUNNER_TEMP 'Open Droid clean host'
+          $base = Join-Path $env:RUNNER_TEMP 'clean-host-candidate'
           if (Test-Path $base) { Remove-Item -Recurse -Force $base }
           New-Item -ItemType Directory -Force -Path $base | Out-Null
           git archive --format=tar --prefix=open-droid/ -o "$env:RUNNER_TEMP\candidate.tar" HEAD

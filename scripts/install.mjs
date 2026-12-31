@@ -57,7 +57,7 @@ function majorOf(text) {
 
 /** Reuse a compatible host JDK, otherwise install a checksummed Temurin build. */
 async function installJdk(component, context) {
-  const { root, exec } = context;
+  const { root, exec, platform } = context;
   const probe = exec(component.probe.split(" ")[0], component.probe.split(" ").slice(1), {
     stdio: "pipe",
   });
