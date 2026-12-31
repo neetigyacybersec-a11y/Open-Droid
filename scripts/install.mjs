@@ -25,18 +25,34 @@ import {
 
 const REPO = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
-function defaultExec(command, args, options = {}) {
-  const result = spawnSync(command, args, {
+/** Quote one Windows batch command line the way cmd.exe /d /s /c expects. */
+export function batchCommandLine(executable, args) {
+  const quote = (value) => {
+    if (/["\r\n\0]/.test(value)) {
+      throw new Error("batch arguments may not contain quotes or control characters");
+    }
+    return `"${value.replace(/%/g, "%%")}"`;
+  };
+  return `"${executable.replace(/%/g, "%%")}"${args.length > 0 ? ` ${args.map(quote).join(" ")}` : ""}`;
+}
+
+export function defaultExec(command, args, options = {}) {
+  const windowsBatch =
+    process.platform === "win32" && /\.(?:bat|cmd)$/i.test(command);
+  const executable = windowsBatch ? (process.env.ComSpec ?? "cmd.exe") : command;
+  const argv = windowsBatch
+    ? ["/d", "/s", "/c", `"${batchCommandLine(command, args)}"`]
+    : args;
+  const result = spawnSync(executable, argv, {
     cwd: options.cwd ?? REPO,
     encoding: "utf8",
     env: options.env ?? process.env,
     stdio: options.stdio ?? "inherit",
     input: options.input,
-    // Windows .bat/.cmd shims (sdkmanager.bat, npm.cmd) require a shell.
-    shell: process.platform === "win32" && /\.(?:bat|cmd)$/i.test(command),
   });
   if (result.status !== 0) {
-    throw new Error(`${command} ${args.join(" ")} failed (exit ${result.status})`);
+    const code = result.error?.code ? `: ${result.error.code}` : "";
+    throw new Error(`${command} ${args.join(" ")} failed (exit ${result.status}${code})`);
   }
   return result.stdout || result.stderr || "";
 }
@@ -58,9 +74,14 @@ function majorOf(text) {
 /** Reuse a compatible host JDK, otherwise install a checksummed Temurin build. */
 async function installJdk(component, context) {
   const { root, exec, platform } = context;
-  const probe = exec(component.probe.split(" ")[0], component.probe.split(" ").slice(1), {
-    stdio: "pipe",
-  });
+  let probe = "";
+  try {
+    probe = exec(component.probe.split(" ")[0], component.probe.split(" ").slice(1), {
+      stdio: "pipe",
+    });
+  } catch {
+    // A missing or broken host JDK is expected on clean hosts; download one.
+  }
   if (majorOf(probe) >= Number(component.min)) {
     return { version: probe.trim().split("\n")[0], reused: true };
   }

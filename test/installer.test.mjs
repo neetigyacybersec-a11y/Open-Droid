@@ -14,7 +14,7 @@ import {
   InstallLock,
   recoverInstallation,
 } from "../scripts/installer/transaction.mjs";
-import { runInstall } from "../scripts/install.mjs";
+import { batchCommandLine, defaultExec, runInstall } from "../scripts/install.mjs";
 import { buildFixtureZip } from "../scripts/installer-lifecycle.mjs";
 
 const REPO = resolve(import.meta.dirname, "..");
@@ -295,10 +295,31 @@ test("managed JDK download uses platform archive roots", async () => {
       capabilities: ["no-core", "java"],
       pins,
       platform,
-      exec: () => "",
+      // Missing host Java on Windows must fall back to the managed JDK too.
+      exec: platform === "linux"
+        ? () => { throw new Error("java -version failed (exit null: ENOENT)"); }
+        : () => "",
       fetchImpl,
     });
     assert.equal(result.components.java.reused, false);
     assert.equal(existsSync(join(root, ".toolchain/jdk/bin/java")), true);
   }
+});
+
+test("Windows batch command lines quote spaced executables and args", () => {
+  assert.equal(
+    batchCommandLine("C:\\Users\\My Name\\sdkmanager.bat", ["--licenses", "--sdk_root=C:\\A B"]),
+    '"C:\\Users\\My Name\\sdkmanager.bat" "--licenses" "--sdk_root=C:\\A B"',
+  );
+  assert.match(batchCommandLine("x.bat", ["--token=%PATH%"]), /%%PATH%%/);
+  assert.throws(() => batchCommandLine("x.bat", ['--x="a b"']), /quotes or control/);
+});
+
+test("Windows defaultExec runs a spaced .bat path and argument", { skip: process.platform !== "win32" }, () => {
+  const dir = join(work, "space bin ü 工具");
+  mkdirSync(dir, { recursive: true });
+  const bat = join(dir, "echo-args.cmd");
+  writeFileSync(bat, "@echo off\r\necho %~1^|%~2\r\n");
+  const output = defaultExec(bat, ["hello world", "second"], { stdio: "pipe" });
+  assert.equal(output.trim(), "hello world|second");
 });
