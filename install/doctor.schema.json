@@ -50,7 +50,7 @@
           "onPath": { "type": ["string", "null"] },
           "managed": { "type": ["string", "null"] },
           "version": { "type": ["string", "null"] },
-          "provenance": { "enum": ["host", "managed", "none"] },
+          "provenance": { "enum": ["host", "managed", "container", "none"] },
           "diagnostic": { "type": ["string", "null"] }
         }
       }

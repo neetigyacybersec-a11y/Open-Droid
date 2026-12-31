@@ -205,3 +205,36 @@ test("a failed repair stage is reported and stops subsequent stages", async () =
   assert.equal(result.results[0].status, "failed");
   assert.match(result.results[0].detail, /download failed/);
 });
+
+test("adb capability resolves host or managed adb and exposes device tools", () => {
+  const root = join(work, "adb-repo");
+  const installRoot = join(root, ".toolchain");
+  mkdirSync(join(root, "docs"), { recursive: true });
+  writeFileSync(
+    join(root, "docs", "tool-catalogue.md"),
+    "| `adb_devices` | `read-only` | `read-only` | none | yes | `mcp` |\n",
+  );
+  mkdirSync(join(installRoot, "android-sdk", "sdk", "platform-tools"), { recursive: true });
+  writeFileSync(join(installRoot, "android-sdk", "sdk", "platform-tools", "adb"), "#!/bin/sh\n");
+  writeManifest(installRoot, {
+    schema: 1,
+    profile: "core",
+    components: { "android-sdk": { required: true, paths: [".toolchain/android-sdk"] } },
+  });
+  const managed = collectDoctor({ root, installRoot, platform: "linux", lookup: () => null });
+  const capability = managed.capabilities.find((c) => c.id === "adb");
+  assert.equal(capability.provenance, "managed");
+  assert.equal(capability.path, join(installRoot, "android-sdk", "sdk", "platform-tools", "adb"));
+  assert.equal(managed.device.adb, capability.path);
+  assert.ok(managed.runnableTools.includes("adb_devices"));
+  const host = collectDoctor({
+    root,
+    installRoot,
+    platform: "linux",
+    lookup: (name) => (name === "adb" ? "/usr/bin/adb" : null),
+  });
+  const hostAdb = host.capabilities.find((c) => c.id === "adb");
+  assert.equal(hostAdb.status, "ok");
+  assert.equal(hostAdb.provenance, "host");
+  assert.ok(host.runnableTools.includes("adb_devices"));
+});

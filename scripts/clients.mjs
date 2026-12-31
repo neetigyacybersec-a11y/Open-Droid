@@ -48,12 +48,17 @@ export const ADAPTERS = {
 
 function defaultContext(overrides = {}) {
   const home = overrides.home ?? join(process.env.HOME ?? "/tmp", "");
+  const windows = (overrides.platform ?? process.platform) === "win32";
   return {
     home,
     project: overrides.project ?? process.cwd(),
     scope: overrides.scope ?? "global",
-    command: overrides.command ?? "node",
-    args: overrides.args ?? ["scripts/run-mcp.sh"],
+    command: overrides.command ?? (windows ? "powershell.exe" : "node"),
+    args:
+      overrides.args ??
+      (windows
+        ? ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/run-mcp.ps1"]
+        : ["scripts/run-mcp.sh"]),
     skillsSource:
       overrides.skillsSource ?? join(fileURLToPath(new URL("..", import.meta.url)), "skills"),
   };

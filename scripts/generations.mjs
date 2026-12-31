@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { copyTree } from "./installer/copy.mjs";
 import { collectDoctor } from "./installer/doctor.mjs";
+import { writeToolchainEnv } from "./installer/toolchain-env.mjs";
 import { ownedPaths, readManifest, writeManifest } from "./installer/manifest.mjs";
 
 const GENERATIONS = "generations";
@@ -132,6 +133,7 @@ export function rollbackGeneration(root, { id, verify = true } = {}) {
     restored.push(entry.relative);
   }
   writeManifest(root, manifest);
+  writeToolchainEnv({ repoRoot: resolve(root, ".."), installRoot: root, manifest });
   const doctor = verify ? collectDoctor({ root: resolve(root, ".."), installRoot: root }) : null;
   recordEvent(root, { type: "rollback", id, restored, doctorOk: doctor?.summary.ok ?? null });
   return { state, restored, doctor };

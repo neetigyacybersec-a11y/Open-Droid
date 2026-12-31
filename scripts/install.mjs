@@ -8,12 +8,14 @@ import { basename, delimiter, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { extractArchive, extractXz } from "./installer/archive.mjs";
 import { resolveJdk } from "./installer/jdk.mjs";
+import { collectDoctor, formatDoctor } from "./installer/doctor.mjs";
 import { digestFile, newManifest, readManifest, writeManifest } from "./installer/manifest.mjs";
 import {
   formatPlan,
   readPins,
   resolvePlan,
 } from "./installer/profiles.mjs";
+import { toolchainEnvironment, writeToolchainEnv } from "./installer/toolchain-env.mjs";
 import {
   activateComponent,
   checkDiskSpace,
@@ -49,6 +51,9 @@ export function defaultExec(command, args, options = {}) {
     env: options.env ?? process.env,
     stdio: options.stdio ?? "inherit",
     input: options.input,
+    // cmd.exe parses its own command line; Node's quoting would escape the
+    // quotes this command line deliberately carries for /s /c.
+    windowsVerbatimArguments: windowsBatch,
   });
   if (result.status !== 0) {
     const code = result.error?.code ? `: ${result.error.code}` : "";
@@ -232,6 +237,15 @@ function installRelativePath(path) {
   return path.startsWith(".toolchain/") ? path.slice(".toolchain/".length) : path;
 }
 
+function verificationEnv(repoRoot, installRoot, manifest, platform) {
+  const env = { ...process.env };
+  const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+  const { pathEntries } = toolchainEnvironment({ repoRoot, installRoot, manifest });
+  const separator = platform === "win32" ? ";" : ":";
+  env[pathKey] = [...pathEntries, env[pathKey] ?? ""].filter(Boolean).join(separator);
+  return env;
+}
+
 /** Resolve, apply and record one install transaction under <root>/.toolchain. */
 export async function runInstall({
   root = REPO,
@@ -281,7 +295,14 @@ export async function runInstall({
       ]),
     );
     writeManifest(installRoot, manifest);
-    return { plan, changed: true, components, recovery, manifest };
+    writeToolchainEnv({ repoRoot: root, installRoot, manifest });
+    const doctor = collectDoctor({
+      root,
+      installRoot,
+      platform,
+      env: verificationEnv(root, installRoot, manifest, platform),
+    });
+    return { plan, changed: true, components, recovery, manifest, doctor };
   } finally {
     lock.release();
     rmSync(join(installRoot, STAGING), { recursive: true, force: true });
@@ -309,6 +330,14 @@ if (isMain) {
   const root = args.root ? resolve(args.root) : REPO;
   const result = await runInstall({ ...args, root });
   console.log(formatPlan(result.plan));
-  if (result.changed) console.log(`install manifest: ${join(root, ".toolchain", "install-manifest.json")}`);
-  else console.log("dry run only; nothing was installed");
+  if (result.changed) {
+    console.log(`install manifest: ${join(root, ".toolchain", "install-manifest.json")}`);
+    console.log(formatDoctor(result.doctor));
+    if (!result.doctor.summary.ok) {
+      console.error(`install verification failed: missing ${result.doctor.summary.missing.join(", ") || "build"}`);
+      process.exitCode = 1;
+    }
+  } else {
+    console.log("dry run only; nothing was installed");
+  }
 }

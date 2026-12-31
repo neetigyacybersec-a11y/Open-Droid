@@ -124,3 +124,19 @@ test("only tested adapters are advertised", () => {
   assert.deepEqual(SUPPORTED_CLIENTS, ["opencode", "claude-code", "cursor"]);
   for (const client of SUPPORTED_CLIENTS) assert.ok(ADAPTERS[client], `${client} has no adapter`);
 });
+
+test("Windows registration uses the native PowerShell launcher", () => {
+  const options = {
+    home: join(work, "win-native", "home"),
+    project: join(work, "win-native", "project"),
+    scope: "global",
+    platform: "win32",
+    skillsSource: join(REPO, "skills"),
+  };
+  mkdirSync(options.home, { recursive: true });
+  mkdirSync(options.project, { recursive: true });
+  registerClient("opencode", options);
+  const text = readFileSync(ADAPTERS.opencode.config(options), "utf8");
+  assert.match(text, /powershell\.exe/);
+  assert.match(text, /scripts\/run-mcp\.ps1/);
+});

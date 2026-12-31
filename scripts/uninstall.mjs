@@ -6,6 +6,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ADAPTERS, SUPPORTED_CLIENTS, inspectClient, unregisterClient } from "./clients.mjs";
 import { ownedPaths, readManifest } from "./installer/manifest.mjs";
+import { writeToolchainEnv } from "./installer/toolchain-env.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("..", import.meta.url)));
 // Repo-root build outputs the installer owns; nothing else outside .toolchain.
@@ -144,6 +145,8 @@ export function executeUninstall(options = {}) {
       report.failed.push({ path: entry.path, reason: error.message });
     }
   }
+  const manifest = readManifest(root);
+  if (manifest) writeToolchainEnv({ repoRoot, installRoot: root, manifest });
   for (const registration of report.registrations) {
     try {
       const result = unregisterClient(registration.client, {

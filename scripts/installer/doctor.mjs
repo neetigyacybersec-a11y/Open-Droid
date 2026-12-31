@@ -57,13 +57,16 @@ function registrationStatus(repo, env, platform) {
   };
 }
 
-const OWNING_COMPONENT = { aapt2: "android-sdk", mitmdump: "frida" };
+const OWNING_COMPONENT = { aapt2: "android-sdk", adb: "android-sdk", mitmdump: "frida" };
 
 function managedExecutable(id, base, platform, pins) {
   if (id === "java") return join(base, "bin", platform === "win32" ? "java.exe" : "java");
   if (id === "aapt2") {
     const exe = platform === "win32" ? "aapt2.exe" : "aapt2";
     return join(base, "sdk", "build-tools", pins.ANDROID_BUILD_TOOLS ?? "", exe);
+  }
+  if (id === "adb") {
+    return join(base, "sdk", "platform-tools", platform === "win32" ? "adb.exe" : "adb");
   }
   return base;
 }
@@ -87,7 +90,7 @@ export function collectDoctor({
   }
   const catalog = componentCatalog(pins);
   const capabilities = [];
-  const probes = { node: "node", java: "java", gradle: "gradle", aapt2: "aapt2", jadx: "jadx", apktool: "apktool", compose_preview: "compose-preview", android_cli: "android", maestro: "maestro", frida: "frida", mitmdump: "mitmdump" };
+  const probes = { node: "node", java: "java", gradle: "gradle", aapt2: "aapt2", adb: "adb", jadx: "jadx", apktool: "apktool", compose_preview: "compose-preview", android_cli: "android", maestro: "maestro", frida: "frida", mitmdump: "mitmdump" };
   for (const [id, command] of Object.entries(probes)) {
     const owner = OWNING_COMPONENT[id] ?? id;
     const spec = catalog[owner] ?? {};
@@ -122,9 +125,10 @@ export function collectDoctor({
   }
   const build = buildState(repo);
   const registered = registeredTools(repo);
+  const adbCapability = capabilities.find((capability) => capability.id === "adb");
   const device = {
     status: "absent",
-    adb: lookup("adb", env, platform),
+    adb: adbCapability?.path ?? null,
     emulator: lookup("emulator", env, platform),
     diagnostic: "device/emulator availability is checked separately from core installation health",
   };
@@ -159,7 +163,7 @@ export function collectDoctor({
         ["maestro_run", "maestro"],
       ];
       const row = mapping.find(([prefix]) => name.startsWith(prefix));
-      return !row || capabilities.some((c) => c.id === row[1] && c.status === "ok");
+      return !row || capabilities.some((c) => c.id === row[1] && (c.status === "ok" || c.status === "path-only"));
     }),
     device,
     registration: registrationStatus(repo, env, platform),

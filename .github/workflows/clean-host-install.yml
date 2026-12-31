@@ -71,18 +71,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          build_tools="$(sed -n 's/^ANDROID_BUILD_TOOLS=//p' "$CLEAN_ROOT/versions.env")"
-          export PATH="$CLEAN_ROOT/.toolchain/jdk/bin:$CLEAN_ROOT/.toolchain/android-sdk/sdk/platform-tools:$CLEAN_ROOT/.toolchain/android-sdk/sdk/build-tools/$build_tools:$PATH"
+          source "$CLEAN_ROOT/.toolchain/env.sh"
           node "$CLEAN_ROOT/scripts/doctor-json.mjs" > "$REPORTS/doctor-01-install.json"
       - name: Doctor after install (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $buildTools = (Select-String -Path "$env:CLEAN_ROOT\versions.env" -Pattern '^ANDROID_BUILD_TOOLS=(.+)$').Matches[0].Groups[1].Value
-          $jdk = Join-Path $env:CLEAN_ROOT '.toolchain\jdk\bin'
-          $platformTools = Join-Path $env:CLEAN_ROOT '.toolchain\android-sdk\sdk\platform-tools'
-          $buildToolsDir = Join-Path $env:CLEAN_ROOT ".toolchain\android-sdk\sdk\build-tools\$buildTools"
-          $env:Path = "$jdk;$platformTools;$buildToolsDir;$env:Path"
+          . (Join-Path $env:CLEAN_ROOT '.toolchain\env.ps1')
           node "$env:CLEAN_ROOT\scripts\doctor-json.mjs" | Set-Content -Encoding utf8 "$env:REPORTS\doctor-01-install.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Stage interrupted install (Linux/macOS)
@@ -112,8 +107,7 @@ jobs:
         run: |
           set -euo pipefail
           node "$CLEAN_ROOT/scripts/clean-host-stage.mjs" --root "$CLEAN_ROOT/.toolchain" --stage verify > "$REPORTS/recovery-report.json"
-          build_tools="$(sed -n 's/^ANDROID_BUILD_TOOLS=//p' "$CLEAN_ROOT/versions.env")"
-          export PATH="$CLEAN_ROOT/.toolchain/jdk/bin:$CLEAN_ROOT/.toolchain/android-sdk/sdk/platform-tools:$CLEAN_ROOT/.toolchain/android-sdk/sdk/build-tools/$build_tools:$PATH"
+          source "$CLEAN_ROOT/.toolchain/env.sh"
           node "$CLEAN_ROOT/scripts/doctor-json.mjs" > "$REPORTS/doctor-02-recovery.json"
       - name: Doctor after recovery (Windows)
         if: runner.os == 'Windows'
@@ -121,11 +115,7 @@ jobs:
         run: |
           node "$env:CLEAN_ROOT\scripts\clean-host-stage.mjs" --root "$env:CLEAN_ROOT\.toolchain" --stage verify | Set-Content -Encoding utf8 "$env:REPORTS\recovery-report.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $buildTools = (Select-String -Path "$env:CLEAN_ROOT\versions.env" -Pattern '^ANDROID_BUILD_TOOLS=(.+)$').Matches[0].Groups[1].Value
-          $jdk = Join-Path $env:CLEAN_ROOT '.toolchain\jdk\bin'
-          $platformTools = Join-Path $env:CLEAN_ROOT '.toolchain\android-sdk\sdk\platform-tools'
-          $buildToolsDir = Join-Path $env:CLEAN_ROOT ".toolchain\android-sdk\sdk\build-tools\$buildTools"
-          $env:Path = "$jdk;$platformTools;$buildToolsDir;$env:Path"
+          . (Join-Path $env:CLEAN_ROOT '.toolchain\env.ps1')
           node "$env:CLEAN_ROOT\scripts\doctor-json.mjs" | Set-Content -Encoding utf8 "$env:REPORTS\doctor-02-recovery.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload clean-host reports

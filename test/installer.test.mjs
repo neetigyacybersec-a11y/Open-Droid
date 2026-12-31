@@ -15,6 +15,7 @@ import {
   recoverInstallation,
 } from "../scripts/installer/transaction.mjs";
 import { batchCommandLine, defaultExec, runInstall } from "../scripts/install.mjs";
+import { writeToolchainEnv } from "../scripts/installer/toolchain-env.mjs";
 import { buildFixtureZip } from "../scripts/installer-lifecycle.mjs";
 
 const REPO = resolve(import.meta.dirname, "..");
@@ -303,7 +304,56 @@ test("managed JDK download uses platform archive roots", async () => {
     });
     assert.equal(result.components.java.reused, false);
     assert.equal(existsSync(join(root, ".toolchain/jdk/bin/java")), true);
+    const envSh = readFileSync(join(root, ".toolchain/env.sh"), "utf8");
+    assert.match(envSh, /export JAVA_HOME=/);
+    assert.match(envSh, /env\.sh|jdk[/\\]bin/);
+    const envPs = readFileSync(join(root, ".toolchain/env.ps1"), "utf8");
+    assert.match(envPs, /\$env:JAVA_HOME =/);
+    assert.match(envPs, /jdk[/\\]bin/);
   }
+});
+
+test("generated toolchain env exports installed homes and PATH directories", () => {
+  const root = join(work, "env-fixture");
+  const installRoot = join(root, ".toolchain");
+  mkdirSync(join(installRoot, "jdk", "bin"), { recursive: true });
+  mkdirSync(join(installRoot, "gradle", "bin"), { recursive: true });
+  mkdirSync(join(installRoot, "maestro", "bin"), { recursive: true });
+  mkdirSync(join(installRoot, "android-sdk", "cmdline-tools", "latest", "bin"), { recursive: true });
+  mkdirSync(join(installRoot, "android-sdk", "sdk", "platform-tools"), { recursive: true });
+  mkdirSync(join(installRoot, "android-sdk", "sdk", "build-tools", "36.0.0"), { recursive: true });
+  const manifest = {
+    components: {
+      java: { paths: [".toolchain/jdk"] },
+      "android-sdk": { paths: [".toolchain/android-sdk"] },
+      gradle: { paths: [".toolchain/gradle"] },
+      maestro: { paths: [".toolchain/maestro"] },
+    },
+  };
+  writeToolchainEnv({ repoRoot: root, installRoot, manifest });
+  const sh = readFileSync(join(installRoot, "env.sh"), "utf8");
+  assert.match(sh, /export JAVA_HOME=/);
+  assert.match(sh, /export ANDROID_HOME=.*[/\\]sdk'/);
+  assert.match(sh, /export ANDROID_SDK_ROOT=/);
+  assert.match(sh, /export GRADLE_HOME=/);
+  assert.match(sh, /export MAESTRO_HOME=/);
+  assert.match(sh, /export GRADLE_USER_HOME=/);
+  assert.match(sh, /platform-tools/);
+  assert.match(sh, /build-tools[/\\]36\.0\.0/);
+  const ps = readFileSync(join(installRoot, "env.ps1"), "utf8");
+  assert.match(ps, /\$env:ANDROID_HOME =/);
+  assert.match(ps, /\$env:PATH = .*platform-tools/);
+  writeToolchainEnv({ repoRoot: root, installRoot, manifest: { components: {} } });
+  assert.equal(existsSync(join(installRoot, "env.sh")), false);
+  assert.equal(existsSync(join(installRoot, "env.ps1")), false);
+});
+
+test("native Windows MCP launcher avoids Git Bash and loads env.ps1", () => {
+  const source = readFileSync(join(REPO, "scripts", "run-mcp.ps1"), "utf8");
+  assert.match(source, /env\.ps1/);
+  assert.match(source, /build-state\.mjs/);
+  assert.match(source, /dist\\index\.js/);
+  assert.doesNotMatch(source, /\bbash\b/i);
 });
 
 test("Windows batch command lines quote spaced executables and args", () => {

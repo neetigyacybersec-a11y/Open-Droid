@@ -191,6 +191,8 @@ test("uninstall removes owned MCP runtime but not other repo paths", () => {
       evil: { required: false, paths: ["projects/my-app"] },
     },
   });
+  writeFileSync(join(installRoot, "env.sh"), "# stale\n");
+  writeFileSync(join(installRoot, "env.ps1"), "# stale\n");
   const report = planUninstall({ root: installRoot, project: root, home: join(work, "runtime-home") });
   assert.deepEqual(
     report.deleted.map((entry) => entry.path).sort(),
@@ -206,6 +208,8 @@ test("uninstall removes owned MCP runtime but not other repo paths", () => {
   assert.equal(applied.deleted.length, 3);
   assert.equal(existsSync(join(root, "dist")), false);
   assert.equal(existsSync(join(root, "node_modules")), false);
+  assert.equal(existsSync(join(installRoot, "env.sh")), false);
+  assert.equal(existsSync(join(installRoot, "env.ps1")), false);
   assert.equal(readFileSync(join(root, "projects", "my-app", "Main.kt"), "utf8"), "user work");
 });
 
