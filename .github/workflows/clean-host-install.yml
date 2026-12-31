@@ -30,7 +30,7 @@ jobs:
           set -euo pipefail
           reports="$RUNNER_TEMP/clean-host-reports"
           mkdir -p "$reports"
-          base="$RUNNER_TEMP/Open Droid 候选"
+          base="$RUNNER_TEMP/clean-host-candidate"
           rm -rf "$base"
           mkdir -p "$base"
           git archive --format=tar --prefix=open-droid/ -o "$RUNNER_TEMP/candidate.tar" HEAD
