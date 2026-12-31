@@ -1,8 +1,9 @@
 // ISSUE-153: every successful install/update gets a verified generation.
 // Rollback restores only installer-owned runtime paths from that generation;
 // it performs no destructive Git operations and never touches user projects.
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
+import { copyTree } from "./installer/copy.mjs";
 import { collectDoctor } from "./installer/doctor.mjs";
 import { ownedPaths, readManifest, writeManifest } from "./installer/manifest.mjs";
 
@@ -89,7 +90,7 @@ export function createGeneration(root, { mode = "managed", reason = "install", v
     const rel = relative(rootDir, ownedAbsolute);
     const target = join(dir, "components", id, rel);
     mkdirSync(target, { recursive: true });
-    cpSync(ownedAbsolute, join(target, basename(ownedAbsolute)), { recursive: true, force: true });
+    copyTree(ownedAbsolute, join(target, basename(ownedAbsolute)));
     state.paths.push({ id, relative: rel, name: basename(ownedAbsolute) });
   }
   writeFileSync(join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
@@ -127,7 +128,7 @@ export function rollbackGeneration(root, { id, verify = true } = {}) {
     if (!existsSync(source)) continue;
     rmSync(absolute, { recursive: true, force: true });
     mkdirSync(dirname(absolute), { recursive: true });
-    cpSync(source, absolute, { recursive: true, force: true });
+    copyTree(source, absolute);
     restored.push(entry.relative);
   }
   writeManifest(root, manifest);

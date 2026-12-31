@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
-  cpSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -252,7 +252,7 @@ function stageInterruptedRecovery(installRoot, platform) {
   const target = join(installRoot, "android-sdk", "cmdline-tools", "latest", "bin", manager);
   const backup = join(installRoot, ".install-backup", "sdkmanager-probe");
   mkdirSync(dirname(backup), { recursive: true });
-  cpSync(target, backup);
+  copyFileSync(target, backup);
   writeFileSync(`${backup}.target`, `${relativeTarget}\n`);
   rmSync(target, { force: true });
   writeFileSync(join(installRoot, ".install.lock"), "999999\n");

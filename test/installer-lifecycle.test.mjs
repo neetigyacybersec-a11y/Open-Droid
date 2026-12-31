@@ -1,7 +1,7 @@
 // ISSUE-159: deterministic installer lifecycle coverage on every supported host.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -11,6 +11,7 @@ import {
 } from "../scripts/installer-lifecycle.mjs";
 import { stageInterruption, verifyRecovery } from "../scripts/clean-host-stage.mjs";
 import { extractArchive } from "../scripts/installer/archive.mjs";
+import { copyTree } from "../scripts/installer/copy.mjs";
 
 test("host support reports unsupported operating systems and architectures explicitly", () => {
   assert.equal(hostSupport("linux", "x64").supported, true);
@@ -111,5 +112,19 @@ test("installer lifecycle covers install, doctor, registration, update, rollback
     }
   } finally {
     rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test("copyTree copies nested Unicode trees without recursive cpSync", () => {
+  const root = mkdtempSync(join(tmpdir(), "copy tree ü 工具-"));
+  try {
+    const source = join(root, "source ü", "nested");
+    mkdirSync(source, { recursive: true });
+    writeFileSync(join(source, "file ü.txt"), "payload\n");
+    const target = join(root, "target 工具");
+    copyTree(join(root, "source ü"), target);
+    assert.equal(readFileSync(join(target, "nested", "file ü.txt"), "utf8"), "payload\n");
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });

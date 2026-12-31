@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ISSUE-159: stage and verify a real interrupted install on clean-host runners.
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -19,7 +19,7 @@ export function stageInterruption(root) {
   assert.ok(existsSync(target), `healthy install is missing ${relative}`);
   const backup = join(installRoot, ".install-backup", "clean-host-probe");
   mkdirSync(dirname(backup), { recursive: true });
-  cpSync(target, backup);
+  copyFileSync(target, backup);
   writeFileSync(`${backup}.target`, `${relative}\n`);
   rmSync(target, { force: true });
   writeFileSync(join(installRoot, ".install.lock"), "999999\n");

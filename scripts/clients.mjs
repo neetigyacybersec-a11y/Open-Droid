@@ -2,7 +2,6 @@
 // adapters with fixture tests are advertised in SUPPORTED_CLIENTS.
 import {
   copyFileSync,
-  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -12,6 +11,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { copyTree } from "./installer/copy.mjs";
 
 export const SUPPORTED_CLIENTS = ["opencode", "claude-code", "cursor"];
 const ENTRY = "android-mcp";
@@ -152,7 +152,7 @@ function syncSkills(ctx, skillsPath) {
     if (!existsSync(join(source, "SKILL.md"))) continue;
     const target = join(skillsPath, name);
     rmSync(target, { recursive: true, force: true });
-    cpSync(source, target, { recursive: true });
+    copyTree(source, target);
     count += 1;
   }
   writeFileSync(join(skillsPath, ".android-mcp-ownership"), `${count}\n`);

@@ -4,7 +4,6 @@
 import { createHash } from "node:crypto";
 import {
   closeSync,
-  cpSync,
   createWriteStream,
   existsSync,
   lstatSync,
@@ -20,6 +19,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { copyTree } from "./copy.mjs";
 import { ownedPath } from "./manifest.mjs";
 
 const LOCK = ".install.lock";
@@ -238,7 +238,7 @@ export function recoverInstallation(root) {
       }
       if (existsSync(target)) continue;
       mkdirSync(dirname(target), { recursive: true });
-      cpSync(backup, target, { recursive: true });
+      copyTree(backup, target);
       restored.push(id);
     }
   }
